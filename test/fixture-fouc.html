@@ -26,7 +26,8 @@
     // level and would throw on a second evaluation.
     const SLOW_MS = 300;
 
-    function scenario({ stored, paused, mirror, breakStorage, unreadable }) {
+    // `more` is any other setting, `now` the time the frame believes it is.
+    function scenario({ stored, paused, mirror, breakStorage, unreadable, more = {}, now }) {
       return new Promise((resolve) => {
         const frame = document.createElement('iframe');
         frame.style.cssText = 'width:300px;height:80px;border:1px solid #ccc';
@@ -49,11 +50,17 @@
           });
         }
 
+        const errors = [];
+        win.addEventListener('error', (e) => errors.push(e.message));
+
+        let offset = now === undefined ? 0 : now - Date.now();
+        win.Date.now = () => Date.now() + offset;
+
         const listeners = [];
         win.chrome = {
           storage: {
             local: {
-              get(_key, cb) { setTimeout(() => cb(unreadable ? undefined : { darkModeEnabled: stored, pausedSites: paused }), SLOW_MS); },
+              get(_key, cb) { setTimeout(() => cb(unreadable ? undefined : { darkModeEnabled: stored, pausedSites: paused, ...more }), SLOW_MS); },
               set() {},
             },
             onChanged: { addListener(fn) { listeners.push(fn); } },
@@ -84,6 +91,15 @@
               gateBeforeStorageResolved,
               gateAfterStorageResolved: doc.documentElement.hasAttribute('data-bb-dark'),
               mirrorAfter,
+              errors,
+              gate: () => doc.documentElement.hasAttribute('data-bb-dark'),
+              // A laptop that slept: the clock moves and no timer ran. Chrome
+              // tells the page it is visible again.
+              wakeAt: (time) => {
+                offset = time - Date.now();
+                doc.dispatchEvent(new win.Event('visibilitychange'));
+                return doc.documentElement.hasAttribute('data-bb-dark');
+              },
               // Any write to chrome.storage, whoever made it.
               fireChange: (changes, area = 'local') => {
                 listeners.forEach(fn => fn(changes, area));
@@ -215,11 +231,47 @@
       elsewhere.cleanup();
 
       // 8. Storage that cannot be read leaves the default, and does not throw.
-      const errors = [];
-      window.addEventListener('error', (e) => errors.push(e.message));
       const unreadable = await scenario({ unreadable: true });
       if (!unreadable.gateAfterStorageResolved || unreadable.mirrorAfter !== 'on') failures.push('unreadable storage: not left on');
+      if (unreadable.errors.length) failures.push('unreadable storage: threw ' + unreadable.errors);
       unreadable.cleanup();
+
+      // 9. A schedule. The mirror outlives the hour it was written in, so it
+      //    has to carry the rule: what was right at noon is a white flash
+      //    after dark.
+      const at = (h, m = 0, s = 0) => new Date(2027, 0, 20, h, m, s).getTime();
+      const NIGHT = { darkSchedule: { mode: 'hours', from: 1200, to: 420 } };
+      const noon = await scenario({ stored: true, more: NIGHT, now: at(12) });
+      const written = noon.mirrorAfter;
+      if (noon.gateAfterStorageResolved) failures.push('schedule at noon: dark');
+      if (noon.errors.length) failures.push('schedule at noon: threw ' + noon.errors);
+      if (!noon.wakeAt(at(22))) failures.push('woken after dark: still light');
+      if (noon.wakeAt(at(9))) failures.push('woken in the morning: still dark');
+      noon.cleanup();
+
+      const evening = await scenario({ stored: true, more: NIGHT, mirror: written, now: at(21) });
+      if (!evening.gateBeforeStorageResolved) failures.push('schedule, first page after dark: a white flash');
+      if (!evening.gateAfterStorageResolved) failures.push('schedule after dark: light');
+      const writtenAtNight = evening.mirrorAfter;
+      evening.cleanup();
+
+      const morning = await scenario({ stored: true, more: NIGHT, mirror: writtenAtNight, now: at(8) });
+      if (morning.gateBeforeStorageResolved) failures.push('schedule, first page of the morning: a dark flash');
+      morning.cleanup();
+
+      // Open across the change, with nobody touching anything.
+      const across = await scenario({ stored: true, more: NIGHT, now: at(19, 59, 59) });
+      await new Promise((r) => setTimeout(r, 1200));
+      results.schedule = { written, writtenAtNight, changesByItself: across.gate() };
+      if (!across.gate()) failures.push('open at 8pm: did not turn dark by itself');
+      if (across.fireChange({ darkSchedule: { newValue: { mode: 'hours', from: 0, to: 60 } } })) failures.push('hours edited: did not follow');
+      across.cleanup();
+
+      // 10. Like the computer. A frame goes by what a page last wrote.
+      const like = await scenario({ stored: true, more: { darkSchedule: { mode: 'system' }, systemDark: false } });
+      if (like.gateAfterStorageResolved) failures.push('light computer: dark');
+      if (!like.fireChange({ systemDark: { newValue: true } })) failures.push('computer turned dark: still light');
+      like.cleanup();
 
       return { failures, results };
     };

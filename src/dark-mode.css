@@ -165,6 +165,54 @@ html[data-bb-dark] [class*="MuiMenuItem"]:hover {
   --shadow-maroon:    0 2px 16px rgba(111, 44, 62, 0.3);
 }
 
+/* ─── 1b. THE OTHER THEMES ───────────────────────────────────────────────
+   Only what differs from the palette above. content.js puts the attribute on
+   <html> beside the gate, and accent.js holds the same ladders, because the
+   ring, the links and the hover surface are measured against them; the accent
+   values here are what is left if it fails to load. accent.test.js compares
+   the two and measures every text colour on every surface. */
+
+/* True black, for OLED screens, where a black pixel is off. The first step up
+   is wider than the standard one, 4.1 L* against 3.3, or the nav rail melts
+   into the page. */
+:root[data-bb-theme="black"] {
+  --bg-primary:       #000000;
+  --bg-sidebar:       #0e0e13;
+  --bg-secondary:     #19191f;
+  --bg-row-alt:       #202028;
+  --bg-tertiary:      #25252e;
+  --bg-raised:        #32323d;
+  --bg-hover:         #40242a;
+}
+
+/* Softer: a dark grey canvas, for anyone who finds near-black with white text
+   too stark. Everything drawn on it has to come up with it: the standard muted
+   text is 3.63:1 on this theme's dialogs, the red 3.25, and the standard hover
+   surface is darker than the card under it. */
+:root[data-bb-theme="soft"] {
+  --bg-primary:       #1c1c22;
+  --bg-sidebar:       #24242b;
+  --bg-secondary:     #2f2f38;
+  --bg-row-alt:       #363640;
+  --bg-tertiary:      #3b3b46;
+  --bg-raised:        #484855;
+  --bg-hover:         #5b3d43;
+
+  --text-muted:       #c3bdcb;
+  --text-disabled:    #8f8a99;
+  --text-link:        #f0a3b3;
+  --text-link-hover:  #ffcbd6;
+
+  --border-subtle:    #3f3f4b;
+  --border-strong:    #59596a;
+  --border-raised:    #6a6a80;
+  --border-interactive: #7e7e94;
+  --border-focus:     #f0a6b5;
+
+  --accent-edge:      #c73f69;
+  --accent-danger:    #fca5a5;
+}
+
 /* ─── 2. GATE — rules only apply when [data-bb-dark] is on <html> ────────── */
 
 /* ─── 3. GLOBAL RESET ───────────────────────────────────────────────────── */
@@ -910,9 +958,14 @@ html[data-bb-dark] .darkboard-pill[data-grade-status="poor"] {
 
 /* Prevent child elements inside a grade pill from painting over the pill's
    colored background. Using transparent (not inherit) avoids stacking issues
-   where multiple semi-opaque layers stack and turn the center dark. */
+   where multiple semi-opaque layers stack and turn the center dark.
+
+   The text has to be told as well. Blackboard splits some scores across
+   elements, and section 4 gives every span the page's pale body colour, which
+   is 1.2:1 on the lime fill. */
 html[data-bb-dark] .darkboard-pill *:not(svg):not(svg *) {
   background-color: transparent !important;
+  color: inherit !important;
 }
 
 /* Blackboard Ultra encodes grade status on the grade cell element itself */

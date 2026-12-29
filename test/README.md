@@ -55,6 +55,7 @@ Expected:
 | Loaded on | `gated: true`, rows marked, `computedBg` dark |
 | Toggled off | `gated: false`, `marked: 0`, `inlineBg: ""`, `computedBg` back to `rgb(255, 255, 255)` |
 | Toggled on again | Override re-applied, observer still catches newly injected rows |
+| `await __checkThemes()` | `failures: []`: the page and the row it repaints inline take each theme's canvas while open, and a stripped theme attribute comes back |
 | Loaded with `?off` | Nothing ever marked, no observer activity |
 
 ## fixture-semantics.html
@@ -583,6 +584,19 @@ The title check matters beyond looks. A gradient clipped to text needs a
 transparent fill, so if the gradient ever fails to paint the title disappears
 entirely.
 
+**When, which theme, and the school's colour.** Each returns `{ failures: [] }`:
+- `await __checkWhen()` for `?when=always|hours|system` with `?hour=`,
+  `?computer=dark` and `?held`: the switch, the words under it, what a press
+  or a choice writes, and the list still ending above 600px with the hours
+  showing;
+- `await __checkTheme()` for any `?theme=`: an unknown one reads as Standard, and
+  no name is cut short in its menu;
+- `await __checkColour()` for `?colour=` and `?plain`: the way back to indigo, only
+  on a school whose logo had a colour;
+- `await __checkElsewhere()` for `?site=granted`: what a page, the shortcut or the
+  worker writes while the popup is open shows in it, and is not undone by the
+  next thing pressed.
+
 **Pause and shortcut.** `await __checkQuick()` returns `{ failures: [] }` for any
 `?site=`, with `?paused`, `?darkOff` and `?noShortcut`. Pause shows only on a
 school with dark mode on, writes `pausedSites` and leaves the main switch
@@ -792,6 +806,8 @@ split-value rows are the ones left unstamped.
 builds its own markup in `#bench` and checks that a pill:
 - follows its text (70% → 98% → "Not graded" → 85%), on inline, block and
   split hosts, and hands Blackboard back the text node it drew;
+- wears one ink, the pieces of a split score included: until 1.6.0 those kept
+  the page's pale text, 1.2:1 on the lime fill;
 - is drawn once per value, however often the page is rescanned;
 - never comes between a row and its cells or a list and its items;
 - never wraps a box that also holds a field or an iframe, which would blur the
@@ -958,6 +974,10 @@ nothing while still passing.
 | Paused on this site | light, mirror `off`, and no dark flash on the next load; another site's pause changes nothing |
 | Resumed while the main switch is off | stays light |
 | Storage that answers nothing | left on, and nothing thrown |
+| A mirror written at noon, read at 9pm, with hours set | dark before storage answers; and the other way round in the morning |
+| Open at 7:59:59pm | dark a second later, with nothing written |
+| Woken from sleep in another hour (`wakeAt`) | follows on `visibilitychange` |
+| Like the computer, in a frame | goes by the stored `systemDark`, never by what the frame is told |
 
 `?impl=` points at an alternative content script, the same convention
 `fixture-perf.html` uses:
@@ -1012,6 +1032,12 @@ paused and only there, and on when storage holds nothing or cannot be read. The
 shortcut is checked from every state, because its one promise is that the page
 in front changes.
 
+The schedule is checked across midnight, to the minute, and hour by hour over
+both weekends the clocks change (in New York time, which the test sets). What
+is switched by hand holds until the next change and no longer. Every mirror is
+written at one hour and read at four others, because that is what the first
+page of the evening does.
+
 ## sites.test.mjs
 
 ```bash
@@ -1056,6 +1082,17 @@ For the due list (1.6.0), the local page also signs students in with a
 - the count survives the worker being stopped, and no title or date is in
   either storage area.
 
+For the schedule, themes and school colours (1.6.0), with the computer's theme
+emulated on the page:
+
+- pages follow it and so do the frames in them, which cannot ask; a switch by
+  hand holds until it changes;
+- no permission is added: `getPermissionWarningsByManifest` is unchanged;
+- after a theme is chosen the next page is never dark in another one, watched
+  from before its first frame, and the same goes for a school's colour;
+- a file host frame wears the colour of the school around it, and Iona stays
+  maroon under any logo.
+
 For pause and the shortcut (1.6.0): pausing a school turns its open tabs and the
 files embedded in them light and leaves another school dark, and the shortcut
 changes the page in front from every state. The key press itself is out of
@@ -1079,12 +1116,13 @@ readable ships.
 | Section | What it covers |
 |---|---|
 | Real institution colours | 14 actual university brand colours |
-| Hue / saturation / lightness sweep | 1,080 colours — 874 derive, 206 correctly rejected |
+| Hue / saturation / lightness sweep | 1,080 colours on each of the three themes — 874 derive, 206 correctly rejected, the same ones every time |
 | Rejections | `#262626`, black, white, mid grey, malformed input, `null` |
 | Iona must not move | derived ramp vs the shipped one, in OKLab ΔE, including `--bg-hover` (0.029), `--text-link` (0.010) and `--text-link-hover` (0.008) |
-| Per-school hover and links (1.4.1) | every derived ramp's link and link hover clear 4.5:1 on every surface, with the ramp's own hover in place of Iona's; its hover sits at Iona's OKLab lightness ±0.01, so the ladder keeps its tier |
+| Per-school hover and links (1.4.1) | every derived ramp's link and link hover clear 4.5:1 on every surface, with the ramp's own hover in place of Iona's; its hover sits at the theme's OKLab lightness ±0.01, so the ladder keeps its tier |
 | Source resolution | the curated map, including prototype-chain leaks; `DEFAULT_BASE` derives a full ramp and sits ≥ ΔE 0.15 from Iona maroon |
-| Surfaces agree with the CSS | the ring is only trustworthy if this list is the real ladder |
+| A colour from a logo | maroon and gold, JPEG noise, transparency, two shades of one red, a red either side of hue zero; and `null` for black on white, greys, a speck, nothing |
+| Themes agree with the CSS | each ladder equals its CSS block with every step at least 2.2 L*; text, muted text and links at least 4.5:1 on every surface, the state colours up to inputs; edges and hover clear of what they sit on |
 
 ### Three bugs this caught that a fixture would not have
 
@@ -1130,6 +1168,22 @@ through the frame's own `eval` now. `content.js` sees it because content
 scripts share one lexical scope — which is exactly how the manifest loads the
 two files — but nothing outside that scope can.
 
+## fixture-logo.html
+
+A school's colour, read off its logo. **The markup is invented:** nobody has
+recorded where the logo sits on the real page.
+
+```js
+await __check()   // { failures: [] }, for each ?case=
+```
+
+| `?case=` | Expected |
+|---|---|
+| `logo`, `svg`, `late`, `changed` | The logo's main colour, stored once, and in the mirror for the next first frame |
+| `known`, `off`, `pinned` | Nothing read or stored; the stored colour, indigo, and Iona's maroon |
+| `avatar`, `content`, `foreign`, `login` | Indigo: the student's photo, a picture in the page, another site's picture, and a page that is not Ultra's |
+| `grey` | Indigo, and remembered as colourless |
+
 ## fixture-print.html
 
 With background graphics on, 1.4.1 sent a black page to the printer.
@@ -1140,8 +1194,8 @@ await __probe()   // { failures: [] }, with and without ?off
 
 It dispatches `beforeprint` and `afterprint` and checks that the gate, the
 inline stream override and the pills are gone in between, including after the
-microtask in which the attribute guard would restore the gate, and back
-afterwards.
+microtask in which the attribute guard would restore the gate and after a
+setting changes meanwhile, and back afterwards.
 
 Dispatched events prove the handlers, not Chrome. For that, print the page
 (⌘P, **Background graphics** on): the preview must be white, the embedded

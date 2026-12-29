@@ -25,6 +25,8 @@ There's also a grade colorizer that turns grades green, yellow or red. CSS can't
 
 One switch in the popup covers every Blackboard tab, and Alt+Shift+D does the same without opening it. You can also pause dark mode on one site and leave the rest dark.
 
+It doesn't have to be on all day either. Set the hours you want, or have it match your computer. Switch it by hand in between and it stays that way until the next change. There are three themes: the standard one, true black for OLED screens, and a softer dark grey.
+
 ## Course cards
 
 Every card on your course list gets a "Due" section with anything overdue and everything due in the next two weeks. It starts closed, the header tells you how much is due and whether anything is late, and each course remembers whether you opened it. Every item links straight to the assignment.
@@ -39,9 +41,7 @@ It uses the same Blackboard endpoints Ultra's own pages call, with the session y
 
 Iona (`online.iona.edu`) works out of the box. If your school is at `yourschool.blackboard.com`, press the button on the page that opens when you install DarkBoard, and Chrome asks for access to blackboard.com. For any other address, open your Blackboard, click the DarkBoard icon and choose **Enable on this school**. Chrome asks for access to that one site and nothing else.
 
-I built and tested the theme on Iona's Blackboard, so other schools get a neutral indigo accent. If something is hard to read, [open an issue](https://github.com/lviss-1/Darkboard/issues/new?template=school-report.md) or use the **Report a problem** link in the popup.
-
-Next up: pulling each school's accent color from its own logo.
+I built and tested the theme on Iona's Blackboard, so other schools start with a neutral indigo accent and take their own color from the logo on their Blackboard once DarkBoard finds it. You can switch back to indigo in the popup. If something is hard to read, [open an issue](https://github.com/lviss-1/Darkboard/issues/new?template=school-report.md) or use the **Report a problem** link in the popup.
 
 ## Install from source
 

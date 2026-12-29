@@ -17,20 +17,21 @@ lives in `test/README.md` and in the rationale comments above each block of
 
 | Path | Role |
 |---|---|
-| `manifest.json` | Injects `src/accent.js`, `src/due.js`, `src/settings.js`, `src/content.js`, `src/course-cards.js`, plus `src/dark-mode.css` and `src/course-cards.css`, at `document_start` in **all frames** |
+| `manifest.json` | Injects `src/accent.js`, `src/due.js`, `src/settings.js`, `src/content.js`, `src/course-cards.js`, `src/school-colour.js`, plus `src/dark-mode.css` and `src/course-cards.css`, at `document_start` in **all frames** |
 | `src/content.js` | Gate, preference mirror, observers, inline-style passes, grade colorizer (~1,040 lines) |
 | `src/course-cards.js` | Collapsible Due section on the course-list cards, plus the overall-grade badge when the student opts in (see **Course cards**). Top frame only. Of `chrome.*` it uses the `showCardGrades` preference and three messages about the due count |
 | `src/due.js` | What Blackboard's to-do answer means: request path, order, labels, safe links. Pure; a classic script like `accent.js`, shared by the cards and the popup. Also `require`d by Node |
-| `src/settings.js` | Whether a page is dark, from what is stored: the main switch and the paused sites. Pure; shared by content scripts, popup and worker. Also `require`d by Node |
+| `src/school-colour.js` | Reads a school's accent off its logo and stores it (see **Accent**). Top frame, `/ultra/` pages, never Iona |
+| `src/settings.js` | Whether a page is dark, in which theme and colour, from what is stored; what to write to change it; the mirror's format. Pure; shared by content scripts, popup and worker. Also `require`d by Node |
 | `src/due-store.js` | ES module: the counts, course names and links remembered per school, in `chrome.storage.session` |
 | `src/popup-due.js` | The popup's DUE SOON list (see **What is due**) |
 | `src/course-cards.css` | The cards' light-mode styles and the card-grid fix, ungated; dark colours live in section 37 |
 | `src/dark-mode.css` | The theme: palette tokens, then sections 1–38 (~2,470 lines, ~360 `!important`) |
-| `src/accent.js` | Pure OKLCH maths deriving the accent ramp from one institution colour. Also `require`d by Node |
+| `src/accent.js` | Pure OKLCH maths: the accent ramp from one colour, measured for one theme, and one colour from a logo's pixels. Also `require`d by Node |
 | `src/background.js` | Service worker: keeps the `darkboard-sites` registration in step with granted schools, paints the due count on the toolbar button, handles the keyboard shortcut; on a first install seeds the default, themes the tabs already open and opens the welcome page |
 | `src/sites.js` | ES module, pure: which granted origins to theme. Shared by the worker, the popup and the welcome page |
 | `src/welcome.js`, `welcome.html` | The page a first install opens: one button for every `*.blackboard.com` school, directions for the rest |
-| `src/popup.js`, `popup.html` | DARK MODE and COURSE GRADES toggles, pause for the site in front, the shortcut Chrome really assigned, per-tab site panel (enable / beta + remove / reload a tab out of reach / scope note), rating link (Chrome listing, or Edge's when Edge installed it). Fonts in `src/fonts/` |
+| `src/popup.js`, `popup.html` | DARK MODE and COURSE GRADES toggles, when it is on, which theme, pause for the site in front, the shortcut Chrome really assigned, per-tab site panel (enable / beta + remove / reload a tab out of reach / scope note), rating link (Chrome listing, or Edge's when Edge installed it). Fonts in `src/fonts/` |
 | `.github/ISSUE_TEMPLATE/school-report.md` | The popup's "Report a problem" target for beta schools, with the diagnostic snippet. Not shipped |
 | `test/` | Browser fixtures, `accent.test.js`, `due.test.js`, `settings.test.js` and `sites.test.mjs` (Node), helpers `contrast.js` and `restyle.js`, and `README.md` (the reference) |
 | `test/grades/fixture-gradebook.html` | Shaped from real-page evidence (with `fixture-cards`, the only two). **The `/grades` directory name is load-bearing** |
@@ -46,11 +47,12 @@ The attribute is the on/off switch; the palette lives on `:root` ungated.
 
 **Zero flash.** The CSS is injected at `document_start`, but it only helps if
 the gate is already up. `content.js` therefore:
-1. runs `applyAccent()` (synchronous lookup, no I/O);
-2. reads the `localStorage` mirror `darkboard.enabled` **synchronously** and
-   sets the gate on the next line (unreadable storage → on);
+1. reads the `localStorage` mirror `darkboard.enabled` **synchronously**
+   (unreadable storage → on);
+2. on the next lines sets the theme attribute and the accent (`showTheme()`)
+   and the gate;
 3. reads the settings from `chrome.storage.local` (the single source of
-   truth), asks `DarkboardSettings.isDark()` and corrects the gate and mirror;
+   truth) and `follow()`s them, which corrects all three and the mirror;
 4. starts enhancements after `DOMContentLoaded` if enabled.
 
 Only `content.js` can write the mirror — the popup runs on the extension origin
@@ -60,10 +62,25 @@ preference changed while no tab of that origin was open; that costs one frame.
 **Settings.** `src/settings.js` is the only place that decides whether a page is
 dark. `darkModeEnabled` is the main switch (`!== false`, so absent = on) and
 `pausedSites` lists hosts left light while it is on.
+- **Schedule** (`darkSchedule`): absent, `{ mode: 'hours', from, to }` in minutes
+  after midnight, or `{ mode: 'system' }`. While there is one it decides, and
+  the main switch does not. No `alarms` permission: each page sets a timer for
+  `nextChange()` and looks again on `visibilitychange`, because timers do not
+  run while a laptop sleeps.
+- **Switched by hand against a schedule** (`darkOverride`), it holds until the
+  schedule would next change something. A change of the computer's theme clears
+  it (`withSystem`); left in place it would count again the next time round.
+- **`systemDark` is stored because a frame cannot ask.** Chrome tells a frame
+  what the frame element around it is set to, and section 14 sets that to dark.
+  Only top pages and the popup call `matchMedia('(prefers-color-scheme…)')`.
+- **Theme** (`theme`: `standard`, `black`, `soft`): see **Surface ladder**.
 - A site is the host of the page in the address bar. Frames ask about that one
   (`topHostname()`), or a paused school would keep its embedded files dark.
-- The mirror holds the answer for this site, `on` or `off`. A schedule will
-  need it to hold the rule instead.
+- **The mirror holds the rule, not the answer**, as JSON: an answer written at
+  noon is a white flash after dark. With no schedule, theme or school colour
+  it is still the plain `on` / `off` earlier versions wrote, and those are
+  still read. Only this site's own pause and colour go in it, because the
+  page's origin can read it.
 - **The shortcut** (`toggle-dark-mode`, suggested Alt+Shift+D) always changes
   the page in front (`afterShortcut`): on a paused site it resumes, because
   flipping the main switch there would show nothing. Presses are queued, or
@@ -72,15 +89,19 @@ dark. `darkModeEnabled` is the main switch (`!== false`, so absent = on) and
   it, so the popup shows `chrome.commands.getAll()` and links to Chrome's own
   page. `chrome.commands` does not exist without `commands` in the manifest,
   and `popup.js` dies on it.
-- Removing a school drops its pause, so enabling it again brings it back dark.
+- The worker drops a school's pause when access to it goes, from the popup or
+  from chrome://extensions, so enabling it again brings it back dark.
 
 **Toggle flow.** `chrome.storage.local` is the only path. Write a setting
 from anywhere; every frame of every themed tab hears
-`chrome.storage.onChanged` and runs `applyPreference()` (the flag, the mirror,
-the gate, the enhancements). There is no toggle message. Until 1.5.0 the popup
-also announced each change through a relay in the worker, so nothing but the
-popup could change the theme of an open tab. Do not add a second path: it
-applies changes twice.
+`chrome.storage.onChanged` and runs `follow()` (the mirror, the theme and
+accent, then `applyPreference()`: the flag, the gate, the enhancements). There
+is no toggle message. Until 1.5.0 the popup also announced each change through
+a relay in the worker, so nothing but the popup could change the theme of an
+open tab. Do not add a second path: it applies changes twice.
+The open popup follows the same event (`withChanges`). The paused sites are one
+list, saved whole, so from an old copy, pausing one school would resume another
+paused meanwhile.
 
 **Tabs out of reach.** An update cuts open tabs off from the extension: their
 old scripts keep running but hear nothing. The popup sends the active tab
@@ -91,10 +112,11 @@ itself: only the student knows what is unsaved in it.
 **Printing.** `beforeprint` runs `stopEnhancements()` then drops the gate, and
 `afterprint` puts both back, in every frame. `_printing` tells the
 attribute-strip guard to stand down in between; without it the guard restores
-the gate before Chrome lays the page out.
+the gate before Chrome lays the page out. `applyPreference()` stands down too,
+or eight o'clock would turn a page dark in the printer.
 
 **Observers** (all in `content.js`):
-- attribute-strip guard on `<html>` — re-adds the gate if Blackboard removes it;
+- attribute-strip guard on `<html>` — re-adds the gate and the theme if Blackboard removes them;
 - `streamObserver` (`childList`, `subtree`, `class`/`style` attributes) → `runStreamPass`;
 - `gradeObserver` (`childList`, `subtree`, `characterData`) → `runGradePass`.
   The Navigation API's `currententrychange` also schedules a full pass when
@@ -150,9 +172,9 @@ none of `DATE_WORDS` / `COUNTER_WORDS` / `PROGRESS_WORDS`.
 **Accent.** `DarkboardAccent.baseFor()` looks up `INSTITUTIONS` (only
 `online.iona.edu` → `#6f2c3e`) under the frame's own host, then under the top
 page's (`location.ancestorOrigins`), so a `blackboardcdn.com` frame wears the
-accent of the school embedding it. Any other host, including
-`localhost` fixtures that load `accent.js`, gets `DEFAULT_BASE` (`#4a5a8a`, a
-neutral indigo, so other schools don't wear Iona maroon) → `derive()` returns eleven
+accent of the school embedding it. Any other host gets the colour read off its
+logo, and until there is one `DEFAULT_BASE` (`#4a5a8a`, a neutral indigo, so
+other schools don't wear Iona maroon) → `derive(base, theme)` returns eleven
 custom properties (`--accent-primary/hover/deep/edge`, `--text-on-accent`,
 `--border-focus`, `--bg-hover`, `--text-link`, `--text-link-hover`,
 `--accent-glow`, `--shadow-maroon`) or `null` if the colour cannot produce an
@@ -166,7 +188,28 @@ accessible ramp → written inline on `<html>`. A `null` ramp or a missing
   its link.
 - The ring is also measured against the school's hover in place of
   `#3f2b3e`.
-- Iona's derived values sit within ΔE 0.03 of the shipped CSS ones.
+- Iona's derived values sit within ΔE 0.03 of the shipped CSS ones, on the
+  standard theme.
+- `derive()` measures against `THEMES[name]`. All three themes accept and
+  reject exactly the same colours, so a school never loses its colour to a
+  change of theme.
+
+**School colours.** `school-colour.js` looks for the logo on `/ultra/` pages of
+any school not in `INSTITUTIONS`, reads it through a canvas
+(`baseFromPixels()`: the commonest hue, white, black and grey ignored) and
+stores `schoolColour:<host>` = `{ src, hex, off }`.
+- **One key per school, not one map**, because each school's page writes its
+  own: two opened together would each save the map without the other's.
+  `keysFor(site)` is what to read; `KEYS` alone has no colour in it.
+- **Found by measurement, not by name:** a same-origin `<img>` at the very top
+  left, outside the page's content, and never a person's picture. The student's
+  photo sits in the same rail. Sign-in pages are left out because their logo
+  is another picture and the school would change colour at every sign-in.
+- `hex: null` is a logo with no colour in it, stored so it is not read again.
+- `off` is the student choosing indigo from the popup's beta panel.
+- **Unverified: where the logo sits on the real page.** All that was ever
+  recorded is that it is an `<img>` on the school's own origin and that Iona's
+  gives `#681838` and `#f8a818`. If it is not found, the indigo stays.
 
 `DarkboardAccent`
 is a top-level `const`: shared across content scripts' lexical scope, **not**
@@ -355,7 +398,7 @@ schools; nothing is kept in storage.
 Unnumbered MUI blocks at the top (floating labels, backdrops/popovers, paper,
 menu items), then:
 
-1 palette · 2 gate (header only) · **3 global reset + universal inherit** ·
+1 palette · 1b the other themes · 2 gate (header only) · **3 global reset + universal inherit** ·
 3b content imagery · 4 typography · 4b muted text tier · 5 high-level
 containers · 6 cards & panels · 7 forms · 8 buttons · 9 tables · 10 modals &
 overlays · 11 scrollbars · 12 status badges · 13 grade pills · 14 iframes ·
@@ -379,7 +422,10 @@ only child) and MUI link-buttons (`button[class*="MuiLink-button"]`, the
 course-outline titles) carry no border at all.
 
 **Surface ladder** (designed in CIE L*, each tier ≥3 L* from its neighbours;
-contrast ratio is the wrong metric between near-blacks):
+contrast ratio is the wrong metric between near-blacks). Section 1b holds the
+other two themes, chosen by `data-bb-theme` on `<html>`: `black` starts at
+`#000000`, `soft` at `#1c1c22` with its own muted text, links, red and borders,
+because the standard ones drop under 4.5:1 there. The standard one:
 `--bg-primary #0a0a0c` 2.8 → `--bg-sidebar #131319` 6.1 → `--bg-secondary
 #1f1f27` 12.1 → `--bg-row-alt #26262f` 15.5 → `--bg-tertiary #2b2b35` 17.9 →
 `--bg-raised #383844` 24.0. `--bg-hover #3f2b3e` is maroon-cast on purpose.
@@ -400,7 +446,7 @@ exceeds (0,3,x); those ID selectors make that claim inaccurate.
 
 ## Invariants — do not break
 
-- **The gate is set synchronously** at top level (right after `applyAccent()`).
+- **The gate is set synchronously** at top level (right after `showTheme()`).
   Never move it into a callback, a `whenDomReady`, or after an `await`.
 - **Turning off: `stopEnhancements()` before `setDarkMode(false)`.** Inline
   `!important` styles are not gated by the attribute; reversing the order
@@ -427,8 +473,11 @@ exceeds (0,3,x); those ID selectors make that claim inaccurate.
   block hosts are never marked, so a wrapper the framework reconciles away gets
   re-wrapped on the next pass.
 - **`accent.js` stays pure** — no DOM, no `chrome.*`, no module system. Its
-  `SURFACES` list must equal the CSS ladder plus `--bg-hover`;
-  `accent.test.js` checks this.
+  `THEMES` must equal the CSS ladders; `accent.test.js` checks this, and
+  measures every text colour on every surface of every theme.
+- **`stopEnhancements()` before a theme changes.** The inline colours are the
+  last theme's canvas, which the new one takes for a dark row and leaves.
+- **Never ask `prefers-color-scheme` in a frame.** See **Settings**.
 - **Accessibility thresholds are measured, not hardcoded**: 4.5:1 text
   (1.4.3), 3:1 focus rings and any boundary that alone identifies a control
   (1.4.11). A labelled button's outline is not one, which is what lets
@@ -454,9 +503,12 @@ Duplicated values — change every copy together:
   `background.js` badge, `popup.html` and `welcome.html` `--c-accent`. The
   `[style*="#6f2c3e"]` selector in section 27 *matches* Blackboard's inline
   value and is not a copy of the token.
-- Storage keys `darkModeEnabled` and `pausedSites`: `settings.js`, the default
-  `background.js` seeds, `popup.js` (the main switch), and the stubs in every
-  fixture.
+- Storage keys for the theme: `settings.js` `KEYS`, the default `background.js`
+  seeds, `popup.js` (`theme`, `systemDark`), and the fixture stubs. A school's
+  colour has its key made by `settings.js`, and spelled out in `fixture-logo`,
+  `fixture-popup` and `settings.test.js`.
+- Theme names: `settings.js` `THEMES`, `accent.js` `THEMES`, section 1b, the
+  popup's menu.
 - Command name `toggle-dark-mode`: `manifest.json`, `background.js`, `popup.js`,
   the `fixture-popup` stub.
 - Message type `DARKBOARD_PING`: `popup.js`, `background.js`, `content.js`.
@@ -466,8 +518,8 @@ Duplicated values — change every copy together:
 - `HOSTED_PATTERN` and `COMPANY_HOSTS` live only in `src/sites.js`; the
   `fixture-popup` / `fixture-welcome` stubs spell the pattern out.
 - The popup's colours: `popup.html` and `welcome.html` `:root`.
-- Surface tokens: CSS `:root`, `accent.js` `SURFACES`, `THEME_SURFACE_TOKENS`
-  in `content.js`.
+- Surface tokens: CSS sections 1 and 1b, `accent.js` `THEMES`,
+  `THEME_SURFACE_TOKENS` and `CANVAS_FALLBACK` in `content.js`.
 - Storage key `showCardGrades` (`chrome.storage.local`, opt-in): `popup.js`,
   `course-cards.js`, and the `fixture-popup` / `fixture-cards` stubs.
 - Storage keys `darkboard.cards.v4` (sessionStorage) and
@@ -487,7 +539,7 @@ A `:hover` or `:focus-within` rule | `:focus-within` propagates to every ancesto
 Section 8 buttons | Calendar day buttons (section 36), icon detection (`svg` / `i` / `bb-svg-icon` as only child), MUI link-buttons (no box), anchors styled as buttons, the primary CTA rim. Known and pre-existing: a primary button whose class contains `bb-` (the fixture's `bb-button-primary`) loses its fill to section 26's sweep at (0,5,1)
 A border colour Blackboard draws | Section 3 never resets `border-color`, so Blackboard's light-theme greys survive as near-white lines. Add the element to section 38 by measured class; **never a universal `border-color` reset**: `restoreEventDots` reads `border-left-color` from `.course-color-N`. `fixture-overrides` `__borders`
 Section 18's `[class*="filter"]` | It boxes anything whose class contains "filter"; `h1.page-title.has-filter` is excluded via `:not(:where(…))`, which keeps its (0,1,1)
-A palette token | Every measured ratio in `test/README.md`, `accent.js` `SURFACES`, the `theme()` surface set in `content.js` (it skips surfaces the theme already painted)
+A palette token | Section 1b, which overrides only what it has to, every measured ratio in `test/README.md`, `accent.js` `THEMES`, the `theme()` surface set in `content.js` (it skips surfaces the theme already painted)
 Progress-bar rules (end of section 28) | Never fill `> *` of a bar: with the role or class on a wrapper, that child is the track (the "all maroon" report). Fills are empty `div`/`span` leaves. Ultra's JSS classes are camelCase `makeStyles<name>-0-2-N`, so list `progressBar` beside `progress-bar` and never key on the `-0-2-N` suffix. Colours: fill `--accent-edge` on a `--bg-primary` track. That is the one ramp/ladder pairing `accent.js` guarantees at 3:1 for every school (`derive()` only returns ramps whose edge clears the canvas at 3.5:1); the 1.4.0 `--accent-primary` on `--bg-tertiary` was 1.40:1. `fixture-progress` `legibility.fillMeets3to1`
 Grade regexes or guards | Date/counter/progress words, heading exclusion, `/grades` path rule, `GRADE_LABEL` off it, `isAnswerChoice`. Loosening any of them colours syllabus weights or test answers; tightening the path rule kills the feature on the real gradebook, as in September; both `fixture-grades.html` and `grades/fixture-gradebook.html`. The 90/80/70 thresholds (`statusForPercent`) also colour the course-card badge
 Anything that builds a URL on an Ultra page | Ultra's `<base href>` points at its CDN: a relative href opens an S3 error. Build with `new URL(path, location.origin)`. `fixture-cards` inserts a CDN `<base>` and checks `linksSameOrigin`
@@ -505,10 +557,12 @@ Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next stor
 
 - **Node:** `node test/accent.test.js` — must end `PASS — no failures`.
   Sweeps 14 real brand colours and 1,080 synthetic ones, checks Iona has not
-  drifted (OKLab ΔE), and checks `SURFACES` against the CSS.
+  drifted (OKLab ΔE), reads colours off made-up logos, and checks all three
+  themes against the CSS.
   `node test/sites.test.mjs` — the same ending; which origins are themed.
   `node test/due.test.js` — the same; what counts as due, and which links.
-  `node test/settings.test.js` — the same; dark or not, pausing, the shortcut.
+  `node test/settings.test.js` — the same; dark or not, pausing, the shortcut,
+  schedules across midnight and clock changes, the mirror.
 - **Fixtures:** serve the repo root with `python3 -m http.server 8899`, open
   `http://localhost:8899/test/<fixture>.html`, and call the `window.__*`
   helpers from DevTools or via claude-in-chrome `javascript_tool`. Most expose
@@ -517,8 +571,9 @@ Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next stor
 
 | Fixture | Covers |
 |---|---|
-| `fixture-fouc` | Gate before first paint, the mirror, pausing a site (`__scenario`) |
-| `fixture-stream` | Stream row killer on/off (`__fireToggle`, `?off`) |
+| `fixture-fouc` | Gate before first paint, the mirror, pausing a site, a schedule and waking from sleep (`__scenario`) |
+| `fixture-stream` | Stream row killer on/off (`__fireToggle`, `?off`), changing theme on an open page (`__checkThemes`) |
+| `fixture-logo` | A school's colour from its logo, and everything that must not be taken for one (`await __check()`, `?case=`) |
 | `fixture-scrim`, `fixture-overlay` | Scrim modality, closed backdrops (`__setReducedTransparency`) |
 | `fixture-grades`, `grades/fixture-gradebook` | What counts as a grade, and what never may (answers, editors, syllabus weights): `await __check()`; split values, block vs inline hosts, and pills updating, not nesting and coming off: `await __lifecycle()` |
 | `fixture-welcome` | The first-install page: what the button asks Chrome for, on / refused / failed, contrast, type size, phone width (`await __probe()`, `?held`, `?refuse`, `?throw`, `?width=`) |
@@ -529,7 +584,7 @@ Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next stor
 | `fixture-semantics`, `fixture-overrides` | Status colours; inline catchers, striping, MUI label, section 38's light-border recolouring (`__borders`), the unboxed `has-filter` page title |
 | `fixture-progress` | Progress-bar track vs fill vs started stripes across plausible shapes, and fill-vs-track contrast ≥3:1 (`legibility`); the real learning-module bar was never observed |
 | `fixture-cards` | Course-card badge, collapsible Due section and the card-row layout, and the instructor name sitting on the card in dark mode (`instructorOffCard` empty), from live-shaped markup and API stubs (`?grades` to start with the badge on, `?dark`, `?warm`, `?keepOpen`, `?cardsCss=`, `?css=`; `__grades(bool)`, `__openDue`, `__layout`, `__rerender`, `__lateBetterCampus`, `__clickBadge`; data changing under an open page: `__freshness`; one tab, two students: `?grades` then `?grades&warm&user=2` and `__handover`; what it tells the worker: `__announced`, and whose count it may keep: `__ownership` with `?remembered=`) |
-| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|hosted\|company\|candidate\|other`, `?store=chrome\|edge`, `__clickSiteAction()`, `__clickDarkToggle()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach, `?due=` and `__checkDue()` for the due list, `__checkQuick()` for pause and shortcut); scan cost (`__run`) |
+| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|hosted\|company\|candidate\|other`, `?store=chrome\|edge`, `__clickSiteAction()`, `__clickDarkToggle()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach, `?due=` and `__checkDue()` for the due list, `__checkQuick()` for pause and shortcut, `__checkWhen()`, `__checkTheme()` and `__checkColour()` for the menus and the way back to indigo, `__checkElsewhere()` for settings changed while it is open); scan cost (`__run`) |
 
 - **Before/after comparisons:** `git show HEAD:src/content.js > test/.tmp-old-content.js`
   then `?impl=.tmp-old-content.js` (fouc, perf, gradebook); or
@@ -588,11 +643,10 @@ is. Ask when a decision is the user's to make.
 Known, deliberate limitations: a bare text node beside an icon counts as
 icon-only (`:only-child` ignores text); `div[tabindex="0"]` gets no hover
 (it matched page-sized scroll regions); inline-style prefix catchers cannot
-tell `rgb(20, …)` from `rgb(200, …)`; only Iona is in `INSTITUTIONS`, so
-every other school gets the `DEFAULT_BASE` indigo ramp rather than its own
-colour; Blackboard's light-theme borders are recoloured only where section
-38 names them (no universal `border-color` reset, see the traps table).
-A logo-derived accent cached like the mirror is the planned next step.
+tell `rgb(20, …)` from `rgb(200, …)`; a school whose logo is grey, or not
+found, keeps the `DEFAULT_BASE` indigo; Blackboard's light-theme borders are
+recoloured only where section 38 names them (no universal `border-color`
+reset, see the traps table).
 
 ## Keeping this file true
 

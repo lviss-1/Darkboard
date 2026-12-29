@@ -178,6 +178,11 @@
       await settle();
       check('split → 9 / 10', pills().map((p) => p.dataset.gradeStatus), ['good']);
 
+      // The pieces have elements of their own, which section 4 colours for the
+      // page. On a pill they have to wear the pill's dark text instead.
+      const inks = [...document.querySelectorAll('#split .darkboard-pill, #split .darkboard-pill *')].map((el) => getComputedStyle(el).color);
+      check('one ink for a split score', new Set(inks).size, 1);
+
       // Wrappers around a lone value must not each get a pill of their own.
       await draw('<div><div><div>95%</div></div></div><p><b><span>85%</span></b></p>');
       for (let i = 0; i < 3; i++) await rescanAll();

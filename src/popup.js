@@ -32,17 +32,50 @@ if (chrome.runtime.getManifest().update_url?.startsWith('https://edge.microsoft.
 // Writing the settings is the whole job: content.js follows them in every tab.
 // The switch is for every school, so pausing one leaves it where it is.
 const pauseAction = document.getElementById('pauseAction');
+const colourAction = document.getElementById('colourAction');
+const whenSelect  = document.getElementById('whenSelect');
+const themeSelect = document.getElementById('themeSelect');
+const hoursRow    = document.getElementById('hoursRow');
+const hoursFrom   = document.getElementById('hoursFrom');
+const hoursTo     = document.getElementById('hoursTo');
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const toField = (minutes) => new Date(0, 0, 1, 0, minutes).toTimeString().slice(0, 5);
+const fromField = (value) => { const [h, m] = value.split(':').map(Number); return h * 60 + m; };
 
 let stored = {};
 let school = null;
 
+// This page can see the computer's own theme, like any page and unlike a
+// frame, so it reports a change that no Blackboard tab was open to notice.
+const computerIsDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
+
+function statusFor(on, paused, now) {
+  if (paused) return 'PAUSED ON THIS SITE';
+  const word = on ? 'DARK' : 'LIGHT';
+  const next = DarkboardSettings.nextChange(stored, now);
+  switch (DarkboardSettings.modeOf(stored)) {
+    case 'hours': return next === null ? `${word} ALL DAY` : `${word} UNTIL ${clock.format(next)}`;
+    case 'system': return DarkboardSettings.isHeld(stored, now) ? `${word} FOR NOW` : `${word}, LIKE YOUR COMPUTER`;
+    default: return on ? 'ACTIVE — BLACKBOARD TABS' : 'INACTIVE';
+  }
+}
+
 function renderSwitch() {
-  const on = DarkboardSettings.isOn(stored);
+  const now = Date.now();
+  const on = DarkboardSettings.isOn(stored, now);
   const paused = on && DarkboardSettings.isPaused(stored, school);
+  const mode = DarkboardSettings.modeOf(stored);
+  const hours = DarkboardSettings.hoursOf(stored);
 
   toggle.checked = on;
   card.classList.toggle('active', on && !paused);
-  statusEl.textContent = !on ? 'INACTIVE' : paused ? 'PAUSED ON THIS SITE' : 'ACTIVE — BLACKBOARD TABS';
+  statusEl.textContent = statusFor(on, paused, now);
+  whenSelect.value = mode;
+  themeSelect.value = DarkboardSettings.themeOf(stored);
+  hoursRow.hidden = mode !== 'hours';
+  hoursFrom.value = toField(hours.from);
+  hoursTo.value = toField(hours.to);
   pauseAction.hidden = !on || !school;
   pauseAction.textContent = paused ? 'RESUME THIS SITE' : 'PAUSE THIS SITE';
 }
@@ -50,10 +83,45 @@ function renderSwitch() {
 function save(changes) {
   stored = { ...stored, ...changes };
   chrome.storage.local.set(changes);
-  renderSwitch();
+  render();
 }
 
-toggle.addEventListener('change', () => save({ darkModeEnabled: toggle.checked }));
+// A colour read off a logo nobody here has seen may be a poor choice, so the
+// panel that says a school is in beta can take it back.
+const foundColour = () => DarkboardSettings.foundColour(stored, school);
+
+function renderColour() {
+  const found = foundColour();
+  colourAction.hidden = !found?.hex;
+  colourAction.textContent = found?.off ? 'USE YOUR SCHOOL’S COLOR' : 'USE INDIGO INSTEAD';
+}
+
+function render() {
+  renderSwitch();
+  renderColour();
+}
+
+colourAction.addEventListener('click', () => {
+  save(DarkboardSettings.withColour(stored, school, { off: !foundColour().off }));
+});
+
+toggle.addEventListener('change', () => save(DarkboardSettings.afterSwitch(stored, toggle.checked)));
+
+whenSelect.addEventListener('change', () => {
+  save({
+    ...DarkboardSettings.withSchedule(whenSelect.value),
+    ...(whenSelect.value === 'system' ? { systemDark: computerIsDark() } : {}),
+  });
+});
+
+themeSelect.addEventListener('change', () => save({ theme: themeSelect.value }));
+
+for (const field of [hoursFrom, hoursTo]) {
+  field.addEventListener('change', () => {
+    if (!hoursFrom.value || !hoursTo.value) return;
+    save(DarkboardSettings.withSchedule('hours', { from: fromField(hoursFrom.value), to: fromField(hoursTo.value) }));
+  });
+}
 
 pauseAction.addEventListener('click', () => {
   save(DarkboardSettings.withPause(stored, school, !DarkboardSettings.isPaused(stored, school)));
@@ -61,9 +129,26 @@ pauseAction.addEventListener('click', () => {
 
 // Storage that cannot be read leaves the default, which is what content.js
 // does with it too, so the popup still says what the page is doing.
-chrome.storage.local.get(DarkboardSettings.KEYS, (result) => {
-  stored = (!chrome.runtime.lastError && result) || {};
-  renderSwitch();
+function readSettings() {
+  chrome.storage.local.get(DarkboardSettings.keysFor(school), (result) => {
+    stored = (!chrome.runtime.lastError && result) || {};
+    const change = DarkboardSettings.modeOf(stored) === 'system'
+      && DarkboardSettings.withSystem(stored, computerIsDark());
+    if (change) save(change);
+    else render();
+  });
+}
+
+readSettings();
+
+// A page, the shortcut and the worker all write settings while the popup is
+// open. The paused sites are one list, saved whole, so pausing a school from an
+// old copy would undo what they wrote.
+chrome.storage.onChanged.addListener((changes, area) => {
+  const latest = area === 'local' && DarkboardSettings.withChanges(stored, changes, school);
+  if (!latest) return;
+  stored = latest;
+  render();
 });
 
 // ─── The keyboard shortcut ────────────────────────────────────────────────
@@ -263,7 +348,7 @@ async function enableSite(site) {
 
   if (granted) {
     school = site.url.hostname;
-    renderSwitch();
+    readSettings();
     renderSite({ kind: 'granted', url: site.url, origins }, 'Turned on in this tab. Something hard to read? Report it.');
   } else {
     renderSite(site, 'Chrome didn’t allow access, so nothing changed.');
@@ -284,11 +369,8 @@ async function removeSite(site) {
     return;
   }
 
-  // Enabled again some day, it should come back dark.
-  const { hostname } = site.url;
-  if (DarkboardSettings.isPaused(stored, hostname)) save(DarkboardSettings.withPause(stored, hostname, false));
   school = null;
-  renderSwitch();
+  render();
 
   setPills([]);
   showPanel({
@@ -303,7 +385,7 @@ resolveSite().then(async (site) => {
   const themed = site.kind === 'static' || site.kind === 'granted';
   site.school = themed && !isFilesHost(site.url.hostname) ? site.url.hostname : null;
   school = site.school;
-  renderSwitch();
+  readSettings();
   renderSite(site);
   showDue(site).catch(() => {});
   if (await isOutOfReach(site)) offerReload(site);

@@ -15,6 +15,7 @@
  */
 
 const ATTR = 'data-bb-dark';
+const THEME_ATTR = 'data-bb-theme';
 
 // ─── The preference mirror ────────────────────────────────────────────────
 // The stylesheet is injected by the manifest at document_start, so it is
@@ -28,10 +29,10 @@ const ATTR = 'data-bb-dark';
 //
 // A content script has no synchronous access to chrome.storage, but it does
 // have synchronous access to localStorage on the page's own origin. So the
-// preference is mirrored there and read on the next line rather than the next
-// tick. chrome.storage stays the single source of truth; this is a cache and
-// is consulted for one thing only — the value to use before the real one
-// arrives.
+// settings that decide are mirrored there and read on the next line rather
+// than the next tick. chrome.storage stays the single source of truth; this is
+// a cache and is consulted for one thing only — what to go on before the real
+// ones arrive.
 //
 // Unreadable storage (blocked cookies, a partitioned iframe, a private
 // window) falls back to on, which matches the install default.
@@ -39,21 +40,18 @@ const MIRROR_KEY = 'darkboard.enabled';
 
 function readMirror() {
   try {
-    return localStorage.getItem(MIRROR_KEY) !== 'off';
+    return localStorage.getItem(MIRROR_KEY);
   } catch (e) {
-    return true;
+    return null;
   }
 }
 
-function writeMirror(enabled) {
-  const value = enabled ? 'on' : 'off';
+function writeMirror(text) {
   try {
     // Checked first because this runs on every page load in every frame, and
     // all_frames means a page with several embedded frames would otherwise
     // rewrite an unchanged value once per frame per load.
-    if (localStorage.getItem(MIRROR_KEY) !== value) {
-      localStorage.setItem(MIRROR_KEY, value);
-    }
+    if (localStorage.getItem(MIRROR_KEY) !== text) localStorage.setItem(MIRROR_KEY, text);
   } catch (e) {
     // Nothing to do. The mirror is an optimisation; storage still decides.
   }
@@ -74,6 +72,9 @@ const PILL_MARK = 'data-darkboard-pill';
 // runs, so it is never wrong for longer than one storage round-trip and never
 // merely assumed to be false.
 let _darkEnabled = false;
+
+// The palette resolved by theme(), dropped when the theme changes.
+let _theme = null;
 
 let streamObserver = null;
 let gradeObserver = null;
@@ -110,9 +111,8 @@ function whenDomReady(fn) {
 // whole ramp into a function of a single base colour; this applies it.
 //
 // Runs in the same synchronous block as the gate below, and can, because the
-// source is a lookup with no I/O. When logo extraction replaces that lookup it
-// will need an image load and therefore a cached value to paint from on the
-// first frame — the localStorage mirror above is the pattern to reuse.
+// source is a lookup with no I/O: a map, or what school-colour.js read from the
+// logo on an earlier page, which the mirror above carries to the first frame.
 //
 // A host outside the curated map gets DEFAULT_BASE rather than nothing: the
 // stylesheet's :root values are Iona maroon, which is wrong on any other
@@ -139,10 +139,10 @@ function applyAccent() {
 
   const base = DarkboardAccent.baseFor(location.hostname)
     ?? DarkboardAccent.baseFor(topHostname())
-    ?? DarkboardAccent.DEFAULT_BASE;
-  if (!base) return;
-
-  const ramp = DarkboardAccent.derive(base);
+    ?? _schoolColour;
+  const theme = DarkboardAccent.THEMES[_themeName];
+  const ramp = (base && DarkboardAccent.derive(base, theme))
+    || DarkboardAccent.derive(DarkboardAccent.DEFAULT_BASE, theme);
   if (!ramp) return;
 
   const root = document.documentElement;
@@ -153,12 +153,49 @@ function applyAccent() {
   }
 }
 
-applyAccent();
+// ─── The theme ────────────────────────────────────────────────────────────
+// Which palette the stylesheet uses, named on <html> beside the gate, and the
+// accent measured against that palette's surfaces.
+let _themeName = 'standard';
+// What school-colour.js found for this site, or null for the default.
+let _schoolColour = null;
+
+function setThemeAttribute() {
+  const root = document.documentElement;
+  if (!root) return;
+  if (_themeName === 'standard') root.removeAttribute(THEME_ATTR);
+  else root.setAttribute(THEME_ATTR, _themeName);
+}
+
+function showTheme(name, colour = _schoolColour) {
+  _themeName = name;
+  _schoolColour = colour;
+  setThemeAttribute();
+  applyAccent();
+  // The surfaces read from the last palette are what enforceStreamDark paints
+  // with and skips.
+  _theme = null;
+}
 
 // ─── Step 1: Apply the gate synchronously, before anything paints ─────────
 // This is the whole of the zero-flash guarantee. Everything below it is
 // correction.
-_darkEnabled = readMirror();
+const SITE = topHostname();
+
+// Only a page can ask what the computer's own theme is. Chrome tells a frame
+// what the frame element around it is set to instead, and this theme sets that
+// to dark, so a frame that asked would never go light again.
+const systemTheme = window.top === window ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+function withLiveSystem(stored) {
+  if (!systemTheme || DarkboardSettings.modeOf(stored) !== 'system') return stored;
+  const change = DarkboardSettings.withSystem(stored, systemTheme.matches);
+  return change ? { ...stored, ...change } : stored;
+}
+
+let _stored = withLiveSystem(DarkboardSettings.fromMirror(readMirror()));
+showTheme(DarkboardSettings.themeOf(_stored), DarkboardSettings.colourOf(_stored, SITE));
+_darkEnabled = DarkboardSettings.isDark(_stored, SITE);
 setDarkMode(_darkEnabled);
 
 // ─── Step 2: Read the authoritative preference and correct if needed ──────
@@ -166,14 +203,10 @@ setDarkMode(_darkEnabled);
 // this origin had no tab open to hear about it. That costs a single frame of
 // the wrong theme on the next load, after which the mirror is rewritten and
 // every load thereafter is clean.
-const SITE = topHostname();
-let _stored = {};
-
 function applyPreference(enabled) {
   _darkEnabled = enabled;
-  // This origin's localStorage is out of reach for the popup and the worker,
-  // so the mirror can only be written from here.
-  writeMirror(enabled);
+  // Paper stays light whatever changes meanwhile; afterprint catches up.
+  if (_printing) return;
 
   if (enabled) {
     setDarkMode(true);
@@ -189,22 +222,63 @@ function applyPreference(enabled) {
   }
 }
 
-function init() {
-  chrome.storage.local.get(DarkboardSettings.KEYS, (result) => {
-    _stored = result || {};
-    applyPreference(DarkboardSettings.isDark(_stored, SITE));
-  });
-}
-
-// Every page follows the stored value itself, whoever writes it. The popup
-// used to announce each change through the worker as well, and anything else
-// that set the preference would have had to do the same.
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local' || !DarkboardSettings.touches(changes)) return;
-  for (const key of DarkboardSettings.KEYS) {
-    if (key in changes) _stored = { ..._stored, [key]: changes[key].newValue };
+// Settles on a new set of settings: the theme now, the mirror for the next
+// load, and when to look again. This origin's localStorage is out of reach for
+// the popup and the worker, so the mirror can only be written from here.
+function follow(stored) {
+  _stored = withLiveSystem(stored);
+  if (_stored !== stored) {
+    try {
+      const { systemDark, darkOverride } = _stored;
+      chrome.storage.local.set({ systemDark, darkOverride });
+    } catch (e) {
+      // This page outlived an update of the extension. It goes on following
+      // the computer by itself until it is reloaded.
+    }
+  }
+  writeMirror(DarkboardSettings.toMirror(_stored, SITE));
+  const theme = DarkboardSettings.themeOf(_stored);
+  const colour = DarkboardSettings.colourOf(_stored, SITE);
+  if (theme !== _themeName || colour !== _schoolColour) {
+    // What the last theme wrote inline is its own canvas colour, which the new
+    // one would take for a dark row and leave.
+    stopEnhancements();
+    showTheme(theme, colour);
   }
   applyPreference(DarkboardSettings.isDark(_stored, SITE));
+  lookAgainLater();
+}
+
+// A schedule changes the answer with nothing being written.
+let _nextLook = 0;
+
+function lookAgain() {
+  const dark = DarkboardSettings.isDark(_stored, SITE);
+  if (dark !== _darkEnabled) applyPreference(dark);
+  lookAgainLater();
+}
+
+function lookAgainLater() {
+  clearTimeout(_nextLook);
+  const next = DarkboardSettings.nextChange(_stored, Date.now());
+  if (next !== null) _nextLook = setTimeout(lookAgain, next - Date.now());
+}
+
+// Timers do not run while a laptop sleeps, and run late in a tab nobody is
+// looking at. Both end with the page becoming visible.
+document.addEventListener('visibilitychange', lookAgain);
+if (systemTheme) systemTheme.addEventListener('change', () => follow(_stored));
+
+function init() {
+  chrome.storage.local.get(DarkboardSettings.keysFor(SITE), (result) => follow(result || {}));
+}
+
+// Every page follows the stored settings itself, whoever writes them. The
+// popup used to announce each change through the worker as well, and anything
+// else that set one would have had to do the same.
+chrome.storage.onChanged.addListener((changes, area) => {
+  const stored = area === 'local' && DarkboardSettings.withChanges(_stored, changes, SITE);
+  if (stored) follow(stored);
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -220,14 +294,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // observer firing and the callback completing.
 function watchForAttributeStrip() {
   const observer = new MutationObserver(() => {
-    if (_darkEnabled && !_printing && !document.documentElement.hasAttribute(ATTR)) {
-      setDarkMode(true);
-    }
+    const root = document.documentElement;
+    if (_darkEnabled && !_printing && !root.hasAttribute(ATTR)) setDarkMode(true);
+    if ((root.getAttribute(THEME_ATTR) ?? 'standard') !== _themeName) setThemeAttribute();
   });
 
   observer.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: [ATTR],
+    attributeFilter: [ATTR, THEME_ATTR],
   });
 }
 
@@ -240,14 +314,13 @@ let _printing = false;
 
 function watchForPrint() {
   window.addEventListener('beforeprint', () => {
-    if (!_darkEnabled) return;
     _printing = true;
+    if (!_darkEnabled) return;
     stopEnhancements();
     setDarkMode(false);
   });
 
   window.addEventListener('afterprint', () => {
-    if (!_printing) return;
     _printing = false;
     if (!_darkEnabled) return;
     setDarkMode(true);
@@ -313,7 +386,6 @@ const CANVAS_FALLBACK = '#0a0a0c';
 // computed style as "rgb(10, 10, 12)". Both spellings are resolved through a
 // throwaway element so the comparisons below stay correct without hardcoding a
 // second spelling of anything.
-let _theme = null;
 function theme() {
   if (_theme === null) {
     const probe = document.createElement('div');

@@ -883,6 +883,10 @@ const CLAIMED = [
   '[role="textbox"]',
 ].join(',');
 
+// What a box may not hold if the pill is to wrap all of it. Moving a field
+// blurs it mid-word, and moving an iframe reloads whatever editor is inside.
+const UNMOVABLE = [CLAIMED, 'input:not([type="hidden"])', 'textarea', 'select', 'iframe'].join(',');
+
 // Whether a bare value should read as a grade. The URL is the durable signal:
 // Blackboard's gradebook lives at a /grades path, where a JSS-generated
 // container class name can be renamed at any time. The container match stays
@@ -1057,7 +1061,7 @@ function considerGradeText(node) {
   for (let depth = 0; depth < MAX_ESCALATION && ancestor; depth++) {
     if (SKIP_HOSTS.has(ancestor.tagName) || ancestor.matches(STRUCTURE)) return;
     if (ancestor.childElementCount > MAX_SPLIT_CHILDREN) return;
-    if (ancestor.querySelector(PILL_SELECTOR)) return;
+    if (ancestor.querySelector(UNMOVABLE)) return;
 
     const combined = gradeStatusFor(ancestor, collapse(ancestor.textContent));
     if (combined) {

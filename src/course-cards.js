@@ -18,8 +18,9 @@
  * origin, which already holds the same data, and never leave the browser.
  *
  * Always on, and independent of dark mode: course-cards.css styles it for
- * light, section 37 of dark-mode.css for dark. The one chrome.* use is the
- * grade preference, read before the first draw and followed live.
+ * light, section 37 of dark-mode.css for dark. Of chrome.* it uses the grade
+ * preference, read before the first draw and followed live, and one message
+ * to the worker with how much is due.
  *
  * Wrapped in a function because content scripts share one lexical scope: a
  * top-level const here that collides with one in content.js would throw at
@@ -57,8 +58,6 @@
   // something in, so the due list is asked for again unless it is this new.
   const DUE_RECHECK_MS = 30 * 1000;
   const LIST_PATH = /^\/ultra\/course\/?$/;
-  const DUE_WINDOW_DAYS = 14;
-  const DUE_WINDOW_MS = DUE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
   const DUE_LIMIT = 3;
   const CONCURRENCY = 3;
   const FETCH_TIMEOUT_MS = 8000;
@@ -75,6 +74,7 @@
   // What an earlier load left in this tab, until refresh() has learned who is
   // signed in now. Nothing is drawn from it before then.
   let unclaimed = storedCache();
+  let announced = null;
   const reported = new Set();
 
   // ─── Storage ────────────────────────────────────────────────────────────
@@ -154,25 +154,16 @@
   }
 
   function outlineUrl(courseId) {
-    return ultraUrl(`/ultra/courses/${courseId}/outline`);
+    return DarkboardDue.outlineLink(courseId, location.origin);
   }
 
   // The "User Interface View" link Blackboard's public API gives every content
   // item: /ultra/redirect?…&contentId=…&parentId=…, the deep link its own
-  // notifications use, which routes to the right view for any item type. It
-  // is accepted only on this origin and under /ultra/, so whatever the field
-  // holds cannot become a javascript: URL or a link off the site.
+  // notifications use, which routes to the right view for any item type.
   function alternateLink(body) {
     const links = body && Array.isArray(body.links) ? body.links : [];
-    const alternate = links.find((l) => l && l.rel === 'alternate' && typeof l.href === 'string');
-    if (!alternate) return null;
-    let url;
-    try {
-      url = new URL(alternate.href, location.origin);
-    } catch (e) {
-      return null;
-    }
-    return url.origin === location.origin && url.pathname.startsWith('/ultra/') ? url.href : null;
+    const alternate = links.find((l) => l && l.rel === 'alternate');
+    return alternate ? DarkboardDue.safeLink(alternate.href, location.origin) : null;
   }
 
   // ─── Network ────────────────────────────────────────────────────────────
@@ -219,23 +210,17 @@
     if (cache.due && Date.now() - cache.due.fetchedAt > DUE_RECHECK_MS) cache.due.expires = 0;
   }
 
-  // The endpoint rejects a `since` in the past with a 400; it works out which
-  // items are overdue itself. Counts are taken before the list is capped, so
-  // the header reports everything in the window and not just what is shown.
+  // Counts are taken before the list is capped, so the header reports
+  // everything in the window and not just what is shown.
   async function loadDue() {
     if (fresh(cache.due)) return;
 
-    const since = new Date();
-    const until = new Date(since.getTime() + DUE_WINDOW_MS);
-    const result = await fetchJson(
-      '/learn/api/v1/calendars/todo/studentItems' +
-        `?since=${encodeURIComponent(since.toISOString())}` +
-        `&until=${encodeURIComponent(until.toISOString())}`
-    );
+    const result = await fetchJson(DarkboardDue.requestPath());
+    const items = DarkboardDue.parse(result.body);
 
     // A failed fetch must not read as "nothing due" on every card, nor take
     // down a list that was right a moment ago.
-    if (!result.body) {
+    if (!items) {
       cache.due = cache.due && !cache.due.failed
         ? { ...cache.due, expires: expiry(result) }
         : { expires: expiry(result), failed: true, byCourse: {} };
@@ -244,29 +229,13 @@
     }
 
     const byCourse = {};
-    const add = (items, state) => {
-      for (const item of Array.isArray(items) ? items : []) {
-        const courseId = item && item.column && item.column.courseId;
-        const due = item && Date.parse(item.dueDate);
-        if (!courseId || !Number.isFinite(due)) continue;
-        const title = item.title || item.column.effectiveColumnName || item.column.columnName;
-        if (!title) continue;
-        const contentId = typeof item.column.contentId === 'string' ? item.column.contentId : null;
-        (byCourse[courseId] ||= []).push({ title, due, state, contentId });
-      }
-    };
-    add(result.body.overdueItems, 'overdue');
-    add(result.body.dueTodayItems, 'today');
-    add(result.body.futureDueItems, 'upcoming');
+    for (const item of items) (byCourse[item.courseId] ||= []).push(item);
 
     const links = knownLinks();
-    const rank = { overdue: 0, today: 1, upcoming: 2 };
     const summarised = {};
     for (const [courseId, list] of Object.entries(byCourse)) {
-      list.sort((a, b) => rank[a.state] - rank[b.state] || a.due - b.due);
       summarised[courseId] = {
-        total: list.length,
-        overdue: list.filter((item) => item.state === 'overdue').length,
+        ...DarkboardDue.count(list),
         items: list.slice(0, DUE_LIMIT).map((item) => ({ ...item, url: links.get(item.contentId) })),
       };
     }
@@ -440,12 +409,6 @@
     return badge;
   }
 
-  function whenLabel(item) {
-    if (item.state === 'overdue') return 'Overdue';
-    if (item.state === 'today') return 'Today';
-    return dateFormat.format(item.due);
-  }
-
   function span(className, text) {
     const el = document.createElement('span');
     el.className = className;
@@ -481,7 +444,7 @@
     if (!entry.items.length) {
       const empty = document.createElement('p');
       empty.className = 'darkboard-card-due__empty';
-      empty.textContent = `Nothing due in the next ${DUE_WINDOW_DAYS / 7} weeks`;
+      empty.textContent = `Nothing due in the next ${DarkboardDue.WINDOW_DAYS / 7} weeks`;
       details.appendChild(empty);
     } else {
       const list = document.createElement('ul');
@@ -498,7 +461,7 @@
 
         const time = document.createElement('time');
         time.dateTime = new Date(item.due).toISOString();
-        time.textContent = whenLabel(item);
+        time.textContent = DarkboardDue.whenLabel(item, dateFormat.format);
 
         li.append(link, time);
         list.appendChild(li);
@@ -588,6 +551,40 @@
     return missing;
   }
 
+  // Tells the worker how much is due, for the toolbar button, and what the
+  // popup cannot get from the to-do list itself: a course's name is only on
+  // its card, and an item's link costs a request each. An old page whose
+  // extension was updated throws here, like every other chrome.* call.
+  function announceDue() {
+    if (!cache.due || cache.due.failed) return;
+    const courses = Object.values(cache.due.byCourse);
+    const sum = (field) => courses.reduce((n, course) => n + course[field], 0);
+    const message = {
+      type: 'DARKBOARD_DUE',
+      total: sum('total'),
+      overdue: sum('overdue'),
+      names: courseNames(),
+      links: Object.fromEntries(knownLinks()),
+    };
+    const words = JSON.stringify(message);
+    if (words === announced) return;
+    announced = words;
+    try {
+      chrome.runtime.sendMessage(message).catch(() => {});
+    } catch (e) {}
+  }
+
+  // BetterCampus's cards included: it owns how they look, not what they are.
+  function courseNames() {
+    const names = {};
+    for (const article of document.querySelectorAll(CARD_SELECTOR)) {
+      const title = article.querySelector('.js-course-title-element, .course-title');
+      const courseId = courseIdOf(article);
+      if (courseId && title && title.textContent.trim()) names[courseId] = title.textContent.trim();
+    }
+    return names;
+  }
+
   async function refresh() {
     if (refreshing) {
       refreshQueued = true;
@@ -628,6 +625,7 @@
     } finally {
       refreshing = null;
     }
+    announceDue();
 
     if (refreshQueued) {
       refreshQueued = false;

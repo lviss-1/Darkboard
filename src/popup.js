@@ -3,6 +3,7 @@
  *
  */
 
+import { showDue } from './popup-due.js';
 import { HOSTED_PATTERN, isCompanyHost, isHostedSchool, patternFor } from './sites.js';
 
 const toggle    = document.getElementById('darkToggle');
@@ -73,6 +74,7 @@ const siteDetail = document.getElementById('siteDetail');
 const siteAction = document.getElementById('siteAction');
 const siteReport = document.getElementById('siteReport');
 const scopeInfo  = document.getElementById('scopeInfo');
+const dueCard    = document.getElementById('dueCard');
 
 // Ultra serves every page under /ultra (checked on Iona's course outline).
 // /webapps/ is Learn's older path space: Original course view and the classic
@@ -123,7 +125,11 @@ function setPills(labels) {
   scopeInfo.hidden = labels.length === 0;
 }
 
-function showPanel({ title, detail, action = null, report = false }) {
+// `first` puts the panel above what is due, for the messages without which
+// nothing else in the popup works on this tab: Chrome cuts a popup off at
+// 600px, and with a full list the panel's usual place is below that.
+function showPanel({ title, detail, action = null, report = false, first = false }) {
+  if (first) dueCard.before(sitePanel);
   sitePanel.hidden = false;
   siteTitle.textContent = title;
   siteDetail.textContent = detail;
@@ -167,6 +173,7 @@ function renderSite(site, notice) {
       title: `${site.url.hostname} looks like Blackboard`,
       detail: notice || 'Turn DarkBoard on for this school (beta). Chrome will ask to allow this one site.',
       action: { label: 'ENABLE ON THIS SCHOOL', run: () => enableSite(site) },
+      first: true,
     });
   }
 }
@@ -195,6 +202,7 @@ function offerReload(site) {
         renderSite(site);
       },
     },
+    first: true,
   });
 }
 
@@ -245,6 +253,7 @@ async function removeSite(site) {
 // they are in the markup.
 resolveSite().then(async (site) => {
   renderSite(site);
+  showDue(site).catch(() => {});
   if (await isOutOfReach(site)) offerReload(site);
 }).catch(() => {});
 

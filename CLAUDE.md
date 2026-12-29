@@ -17,18 +17,21 @@ lives in `test/README.md` and in the rationale comments above each block of
 
 | Path | Role |
 |---|---|
-| `manifest.json` | Injects `src/accent.js`, `src/content.js`, `src/course-cards.js`, plus `src/dark-mode.css` and `src/course-cards.css`, at `document_start` in **all frames** |
+| `manifest.json` | Injects `src/accent.js`, `src/due.js`, `src/content.js`, `src/course-cards.js`, plus `src/dark-mode.css` and `src/course-cards.css`, at `document_start` in **all frames** |
 | `src/content.js` | Gate, preference mirror, observers, inline-style passes, grade colorizer (~1,040 lines) |
-| `src/course-cards.js` | Collapsible Due section on the course-list cards, plus the overall-grade badge when the student opts in (see **Course cards**). Top frame only. Its one `chrome.*` use is the `showCardGrades` preference |
+| `src/course-cards.js` | Collapsible Due section on the course-list cards, plus the overall-grade badge when the student opts in (see **Course cards**). Top frame only. Of `chrome.*` it uses the `showCardGrades` preference and one message, `DARKBOARD_DUE` |
+| `src/due.js` | What Blackboard's to-do answer means: request path, order, labels, safe links. Pure; a classic script like `accent.js`, shared by the cards and the popup. Also `require`d by Node |
+| `src/due-store.js` | ES module: the counts, course names and links remembered per school, in `chrome.storage.session` |
+| `src/popup-due.js` | The popup's DUE SOON list (see **What is due**) |
 | `src/course-cards.css` | The cards' light-mode styles and the card-grid fix, ungated; dark colours live in section 37 |
 | `src/dark-mode.css` | The theme: palette tokens, then sections 1–38 (~2,470 lines, ~360 `!important`) |
 | `src/accent.js` | Pure OKLCH maths deriving the accent ramp from one institution colour. Also `require`d by Node |
-| `src/background.js` | Service worker: keeps the `darkboard-sites` registration in step with granted schools, paints the toolbar badge; on a first install seeds the default, themes the tabs already open and opens the welcome page |
+| `src/background.js` | Service worker: keeps the `darkboard-sites` registration in step with granted schools, paints the due count on the toolbar button; on a first install seeds the default, themes the tabs already open and opens the welcome page |
 | `src/sites.js` | ES module, pure: which granted origins to theme. Shared by the worker, the popup and the welcome page |
 | `src/welcome.js`, `welcome.html` | The page a first install opens: one button for every `*.blackboard.com` school, directions for the rest |
 | `src/popup.js`, `popup.html` | DARK MODE and COURSE GRADES toggles, per-tab site panel (enable / beta + remove / reload a tab out of reach / scope note), rating link (Chrome listing, or Edge's when Edge installed it). Fonts in `src/fonts/` |
 | `.github/ISSUE_TEMPLATE/school-report.md` | The popup's "Report a problem" target for beta schools, with the diagnostic snippet. Not shipped |
-| `test/` | Browser fixtures, `accent.test.js` and `sites.test.mjs` (Node), helpers `contrast.js` and `restyle.js`, and `README.md` (the reference) |
+| `test/` | Browser fixtures, `accent.test.js`, `due.test.js` and `sites.test.mjs` (Node), helpers `contrast.js` and `restyle.js`, and `README.md` (the reference) |
 | `test/grades/fixture-gradebook.html` | Shaped from real-page evidence (with `fixture-cards`, the only two). **The `/grades` directory name is load-bearing** |
 | `promo/*.html` | Store promo tiles rendered as pages, fonts base64-inlined, exported to JPEG/PNG in the browser |
 | `icons/` | 16/48/128 PNGs |
@@ -56,10 +59,10 @@ preference changed while no tab of that origin was open; that costs one frame.
 **Toggle flow.** `chrome.storage.local.darkModeEnabled` is the only path. Write
 it from anywhere; every frame of every themed tab hears
 `chrome.storage.onChanged` and runs `applyPreference()` (the flag, the mirror,
-the gate, the enhancements), and the worker repaints the badge from the same
-event. There is no toggle message. Until 1.5.0 the popup also announced each
-change through a relay in the worker, so nothing but the popup could change
-the theme of an open tab. Do not add a second path: it applies changes twice.
+the gate, the enhancements). There is no toggle message. Until 1.5.0 the popup
+also announced each change through a relay in the worker, so nothing but the
+popup could change the theme of an open tab. Do not add a second path: it
+applies changes twice.
 
 **Tabs out of reach.** An update cuts open tabs off from the extension: their
 old scripts keep running but hear nothing. The popup sends the active tab
@@ -151,12 +154,33 @@ accessible ramp → written inline on `<html>`. A `null` ramp or a missing
 is a top-level `const`: shared across content scripts' lexical scope, **not**
 a `window` property.
 
-**Background worker.** `restoreBadge()` runs at top level, on startup and on
-install (MV3 workers die after ~30 s idle). `onInstalled` seeds
+**Background worker.** `paintBadge()` runs at top level, on startup and when
+what it shows changes (MV3 workers die after ~30 s idle). `onInstalled` seeds
 `darkModeEnabled: true` only if unset and, only when `reason === 'install'`,
 injects into the open tabs the manifest covers and opens `welcome.html`. Never
 on an update: the old scripts are still running there and two copies would
 fight over the page, and nobody updating needs a welcome.
+
+**What is due.** The cards, the popup and the toolbar button.
+- **The popup asks Blackboard live**, each time it opens, with the student's own
+  session: the school of the tab in front, else `lastSchool`, and only if
+  access to it is still held. So a shared computer cannot show the last
+  student's work: there is no stored list to show.
+- **It must stay a plain GET from an extension page.** Blackboard answers 403 to
+  a foreign `Origin` (checked on Iona, signed out: 403 with the extension's
+  origin, 401 without). Chrome names no origin on such a GET, and sends the
+  session cookies, `SameSite=Strict` included.
+- **What is remembered**, per school in `chrome.storage.session` (`due:<host>`):
+  counts, course names by id, links by content id. **Never a title or a
+  date.** Memory only, gone when the browser closes; `lastSchool` is the one
+  thing on disk. A 401 forgets that school's record, a failure keeps it.
+- `course-cards.js` sends the record as `DARKBOARD_DUE` once it knows it, and
+  again only when it changes. The worker takes the school from the sender, not
+  from the message. `paintBadge()` follows storage: the count for
+  `lastSchool`, red when anything is overdue. It replaced "ON" in 1.6.0.
+- Chrome cuts a popup off at 600px. Panels the student must act on go above
+  the list (`showPanel({ first: true })`).
+- Unverified: the popup's request on a signed-in Iona session.
 
 **Other schools (beta).** `optional_host_permissions: ["https://*/*"]` plus
 the `scripting` permission; neither shows an install warning, so existing
@@ -362,6 +386,8 @@ exceeds (0,3,x); those ID selectors make that claim inaccurate.
 - **Never modify what a student is writing or choosing.** Editable content and
   answer choices are off limits to every pass that changes the DOM.
 - **Never draw cached student data before knowing whose it is.**
+- **Never store what a student has due**, only how much. Titles and dates come
+  from Blackboard each time, as whoever is signed in.
 - **Scrims are decided by measurement and modality, never by name.** Names only
   *find* candidates. Uncertain cases fall toward painting less (a missed dim is
   cheap; a false dim blacks out the page). Deepest candidate first; an ancestor
@@ -402,6 +428,9 @@ Duplicated values — change every copy together:
 - Storage key `darkModeEnabled`: popup, background, content
   (`PREFERENCE_KEY`), and the stubs in every fixture.
 - Message type `DARKBOARD_PING`: `popup.js`, `background.js`, `content.js`.
+- Message type `DARKBOARD_DUE`: `course-cards.js`, `background.js`,
+  `fixture-cards`. The storage keys behind it (`lastSchool`, `due:<host>`)
+  live only in `due-store.js` and the `fixture-popup` stub.
 - `HOSTED_PATTERN` and `COMPANY_HOSTS` live only in `src/sites.js`; the
   `fixture-popup` / `fixture-welcome` stubs spell the pattern out.
 - The popup's colours: `popup.html` and `welcome.html` `:root`.
@@ -446,6 +475,7 @@ Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next stor
   Sweeps 14 real brand colours and 1,080 synthetic ones, checks Iona has not
   drifted (OKLab ΔE), and checks `SURFACES` against the CSS.
   `node test/sites.test.mjs` — the same ending; which origins are themed.
+  `node test/due.test.js` — the same; what counts as due, and which links.
 - **Fixtures:** serve the repo root with `python3 -m http.server 8899`, open
   `http://localhost:8899/test/<fixture>.html`, and call the `window.__*`
   helpers from DevTools or via claude-in-chrome `javascript_tool`. Most expose
@@ -465,8 +495,8 @@ Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next stor
 | `fixture-buttons`, `fixture-hover`, `fixture-focus` | Button shapes (incl. Ultra's `bb-svg-icon` star and MUI link-buttons); which elements hover; focus/selection/motion/scrollbar |
 | `fixture-semantics`, `fixture-overrides` | Status colours; inline catchers, striping, MUI label, section 38's light-border recolouring (`__borders`), the unboxed `has-filter` page title |
 | `fixture-progress` | Progress-bar track vs fill vs started stripes across plausible shapes, and fill-vs-track contrast ≥3:1 (`legibility`); the real learning-module bar was never observed |
-| `fixture-cards` | Course-card badge, collapsible Due section and the card-row layout, and the instructor name sitting on the card in dark mode (`instructorOffCard` empty), from live-shaped markup and API stubs (`?grades` to start with the badge on, `?dark`, `?warm`, `?keepOpen`, `?cardsCss=`, `?css=`; `__grades(bool)`, `__openDue`, `__layout`, `__rerender`, `__lateBetterCampus`, `__clickBadge`; data changing under an open page: `__freshness`; one tab, two students: `?grades` then `?grades&warm&user=2` and `__handover`) |
-| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|hosted\|company\|candidate\|other`, `?store=chrome\|edge`, `__clickSiteAction()`, `__clickDarkToggle()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach); scan cost (`__run`) |
+| `fixture-cards` | Course-card badge, collapsible Due section and the card-row layout, and the instructor name sitting on the card in dark mode (`instructorOffCard` empty), from live-shaped markup and API stubs (`?grades` to start with the badge on, `?dark`, `?warm`, `?keepOpen`, `?cardsCss=`, `?css=`; `__grades(bool)`, `__openDue`, `__layout`, `__rerender`, `__lateBetterCampus`, `__clickBadge`; data changing under an open page: `__freshness`; one tab, two students: `?grades` then `?grades&warm&user=2` and `__handover`; what it tells the worker: `__announced`) |
+| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|hosted\|company\|candidate\|other`, `?store=chrome\|edge`, `__clickSiteAction()`, `__clickDarkToggle()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach, `?due=` and `__checkDue()` for the due list); scan cost (`__run`) |
 
 - **Before/after comparisons:** `git show HEAD:src/content.js > test/.tmp-old-content.js`
   then `?impl=.tmp-old-content.js` (fouc, perf, gradebook); or

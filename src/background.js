@@ -2,26 +2,43 @@
  * background.js — Service Worker
  *
  * Responsibilities:
- *   1. Set the toolbar icon badge so users can see dark mode status at a glance.
+ *   1. Show how much is due on the toolbar button.
  *   2. Keep one runtime content-script registration in step with the schools
  *      the user has enabled from the popup or the welcome page.
  */
 
+import { lastSchool, readDue, saveDue, touchesDue } from './due-store.js';
 import { COMPANY_HOSTS, HOSTED_PATTERN, isCompanyHost, patternFor, sitePatternsFrom } from './sites.js';
 
-// ─── Shared helper: read storage and repaint badge ─────────────────────────
-// Extracted so it can be called on install, browser startup, AND service worker
-// restart — MV3 workers are terminated after ~30s of inactivity, which wipes
-// any in-memory badge state. Calling this at the top level ensures the badge
-// is correct every time the script is evaluated, regardless of what triggered
-// the restart.
-function restoreBadge() {
-  chrome.storage.local.get('darkModeEnabled', (result) => {
-    const enabled = result.darkModeEnabled !== false;
-    chrome.action.setBadgeText({ text: enabled ? 'ON' : '' });
-    chrome.action.setBadgeBackgroundColor({ color: enabled ? '#6f2c3e' : '#666' });
+// ─── The count on the toolbar button ──────────────────────────────────────
+// How much is due at the school the student was last at. It used to say ON,
+// which a dark page already says.
+//
+// Repainted from storage rather than memory, because MV3 workers are
+// terminated after ~30s of inactivity. Calling this at the top level makes
+// the badge right however the worker was woken.
+const OVERDUE_COLOUR = '#b91c1c';
+const DUE_COLOUR = '#6f2c3e';
+
+async function paintBadge() {
+  const host = await lastSchool();
+  const { total = 0, overdue = 0 } = (host && await readDue(host)) || {};
+  const late = overdue ? `, ${overdue} overdue` : '';
+
+  chrome.action.setBadgeText({ text: total > 99 ? '99+' : total ? String(total) : '' });
+  chrome.action.setBadgeBackgroundColor({ color: overdue ? OVERDUE_COLOUR : DUE_COLOUR });
+  chrome.action.setTitle({
+    title: total ? `DarkBoard: ${total} due${late}` : chrome.runtime.getManifest().action.default_title,
   });
 }
+
+// From course-cards.js in the page itself. Only a top frame has cards, and the
+// school is whichever site the message came from, not what the message says.
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message.type !== 'DARKBOARD_DUE' || sender.frameId !== 0 || !sender.origin) return;
+  saveDue(new URL(sender.origin).hostname, message)
+    .catch((error) => console.error('DarkBoard: could not keep the due count', error));
+});
 
 // ─── Schools enabled at runtime ───────────────────────────────────────────
 // Iona is in the manifest. Every other school is an optional host permission
@@ -128,13 +145,13 @@ async function injectIntoOpenTabs(patterns) {
   }
 }
 
-restoreBadge();
+paintBadge();
 syncSiteScripts();
 
-chrome.runtime.onStartup.addListener(restoreBadge);
+chrome.runtime.onStartup.addListener(paintBadge);
 
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && 'darkModeEnabled' in changes) restoreBadge();
+chrome.storage.onChanged.addListener((changes) => {
+  if (touchesDue(changes)) paintBadge();
 });
 
 chrome.permissions.onAdded.addListener(async ({ origins = [] }) => {
@@ -153,7 +170,6 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
       chrome.storage.local.set({ darkModeEnabled: true });
     }
   });
-  restoreBadge();
 
   // Only a first install. After an update, open tabs still run the previous
   // version's scripts, cut off from this worker but not from the page, and a

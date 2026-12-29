@@ -21,7 +21,7 @@ lives in `test/README.md` and in the rationale comments above each block of
 | `src/content.js` | Gate, preference mirror, observers, inline-style passes, grade colorizer (~1,040 lines) |
 | `src/course-cards.js` | Collapsible Due section on the course-list cards, plus the overall-grade badge when the student opts in (see **Course cards**). Top frame only. Of `chrome.*` it uses the `showCardGrades` preference and three messages about the due count |
 | `src/due.js` | What Blackboard's to-do answer means: request path, order, labels, safe links. Pure; a classic script like `accent.js`, shared by the cards and the popup. Also `require`d by Node |
-| `src/settings.js` | Whether a page is dark, from what is stored: the main switch and the paused sites. Pure; shared by content scripts, popup and worker. Also `require`d by Node |
+| `src/settings.js` | Whether a page is dark, from what is stored; what to write to change it; the mirror's format. Pure; shared by content scripts, popup and worker. Also `require`d by Node |
 | `src/due-store.js` | ES module: the counts, course names and links remembered per school, in `chrome.storage.session` |
 | `src/popup-due.js` | The popup's DUE SOON list (see **What is due**) |
 | `src/course-cards.css` | The cards' light-mode styles and the card-grid fix, ungated; dark colours live in section 37 |
@@ -30,7 +30,7 @@ lives in `test/README.md` and in the rationale comments above each block of
 | `src/background.js` | Service worker: keeps the `darkboard-sites` registration in step with granted schools, paints the due count on the toolbar button, handles the keyboard shortcut; on a first install seeds the default, themes the tabs already open and opens the welcome page |
 | `src/sites.js` | ES module, pure: which granted origins to theme. Shared by the worker, the popup and the welcome page |
 | `src/welcome.js`, `welcome.html` | The page a first install opens: one button for every `*.blackboard.com` school, directions for the rest |
-| `src/popup.js`, `popup.html` | DARK MODE and COURSE GRADES toggles, pause for the site in front, the shortcut Chrome really assigned, per-tab site panel (enable / beta + remove / reload a tab out of reach / scope note), rating link (Chrome listing, or Edge's when Edge installed it). Fonts in `src/fonts/` |
+| `src/popup.js`, `popup.html` | DARK MODE and COURSE GRADES toggles, when it is on, pause for the site in front, the shortcut Chrome really assigned, per-tab site panel (enable / beta + remove / reload a tab out of reach / scope note), rating link (Chrome listing, or Edge's when Edge installed it). Fonts in `src/fonts/` |
 | `.github/ISSUE_TEMPLATE/school-report.md` | The popup's "Report a problem" target for beta schools, with the diagnostic snippet. Not shipped |
 | `test/` | Browser fixtures, `accent.test.js`, `due.test.js`, `settings.test.js` and `sites.test.mjs` (Node), helpers `contrast.js` and `restyle.js`, and `README.md` (the reference) |
 | `test/grades/fixture-gradebook.html` | Shaped from real-page evidence (with `fixture-cards`, the only two). **The `/grades` directory name is load-bearing** |
@@ -50,7 +50,7 @@ the gate is already up. `content.js` therefore:
 2. reads the `localStorage` mirror `darkboard.enabled` **synchronously** and
    sets the gate on the next line (unreadable storage → on);
 3. reads the settings from `chrome.storage.local` (the single source of
-   truth), asks `DarkboardSettings.isDark()` and corrects the gate and mirror;
+   truth) and `follow()`s them, which corrects the gate and the mirror;
 4. starts enhancements after `DOMContentLoaded` if enabled.
 
 Only `content.js` can write the mirror — the popup runs on the extension origin
@@ -60,10 +60,23 @@ preference changed while no tab of that origin was open; that costs one frame.
 **Settings.** `src/settings.js` is the only place that decides whether a page is
 dark. `darkModeEnabled` is the main switch (`!== false`, so absent = on) and
 `pausedSites` lists hosts left light while it is on.
+- **Schedule** (`darkSchedule`): absent, `{ mode: 'hours', from, to }` in minutes
+  after midnight, or `{ mode: 'system' }`. While there is one it decides, and
+  the main switch does not. No `alarms` permission: each page sets a timer for
+  `nextChange()` and looks again on `visibilitychange`, because timers do not
+  run while a laptop sleeps.
+- **Switched by hand against a schedule** (`darkOverride`), it holds until the
+  schedule would next change something. A change of the computer's theme clears
+  it (`withSystem`); left in place it would count again the next time round.
+- **`systemDark` is stored because a frame cannot ask.** Chrome tells a frame
+  what the frame element around it is set to, and section 14 sets that to dark.
+  Only top pages and the popup call `matchMedia('(prefers-color-scheme…)')`.
 - A site is the host of the page in the address bar. Frames ask about that one
   (`topHostname()`), or a paused school would keep its embedded files dark.
-- The mirror holds the answer for this site, `on` or `off`. A schedule will
-  need it to hold the rule instead.
+- **The mirror holds the rule, not the answer**, as JSON: an answer written at
+  noon is a white flash after dark. With no schedule it is still
+  the plain `on` / `off` earlier versions wrote, and those are still read. Only
+  this site's own pause goes in it, because the page's origin can read it.
 - **The shortcut** (`toggle-dark-mode`, suggested Alt+Shift+D) always changes
   the page in front (`afterShortcut`): on a paused site it resumes, because
   flipping the main switch there would show nothing. Presses are queued, or
@@ -72,12 +85,13 @@ dark. `darkModeEnabled` is the main switch (`!== false`, so absent = on) and
   it, so the popup shows `chrome.commands.getAll()` and links to Chrome's own
   page. `chrome.commands` does not exist without `commands` in the manifest,
   and `popup.js` dies on it.
-- Removing a school drops its pause, so enabling it again brings it back dark.
+- The worker drops a school's pause when access to it goes, from the popup or
+  from chrome://extensions, so enabling it again brings it back dark.
 
 **Toggle flow.** `chrome.storage.local` is the only path. Write a setting
 from anywhere; every frame of every themed tab hears
-`chrome.storage.onChanged` and runs `applyPreference()` (the flag, the mirror,
-the gate, the enhancements). There is no toggle message. Until 1.5.0 the popup
+`chrome.storage.onChanged` and runs `follow()` (the mirror, then
+`applyPreference()`: the flag, the gate, the enhancements). There is no toggle message. Until 1.5.0 the popup
 also announced each change through a relay in the worker, so nothing but the
 popup could change the theme of an open tab. Do not add a second path: it
 applies changes twice.
@@ -91,7 +105,8 @@ itself: only the student knows what is unsaved in it.
 **Printing.** `beforeprint` runs `stopEnhancements()` then drops the gate, and
 `afterprint` puts both back, in every frame. `_printing` tells the
 attribute-strip guard to stand down in between; without it the guard restores
-the gate before Chrome lays the page out.
+the gate before Chrome lays the page out. `applyPreference()` stands down too,
+or eight o'clock would turn a page dark in the printer.
 
 **Observers** (all in `content.js`):
 - attribute-strip guard on `<html>` — re-adds the gate if Blackboard removes it;
@@ -429,6 +444,7 @@ exceeds (0,3,x); those ID selectors make that claim inaccurate.
 - **`accent.js` stays pure** — no DOM, no `chrome.*`, no module system. Its
   `SURFACES` list must equal the CSS ladder plus `--bg-hover`;
   `accent.test.js` checks this.
+- **Never ask `prefers-color-scheme` in a frame.** See **Settings**.
 - **Accessibility thresholds are measured, not hardcoded**: 4.5:1 text
   (1.4.3), 3:1 focus rings and any boundary that alone identifies a control
   (1.4.11). A labelled button's outline is not one, which is what lets
@@ -454,9 +470,8 @@ Duplicated values — change every copy together:
   `background.js` badge, `popup.html` and `welcome.html` `--c-accent`. The
   `[style*="#6f2c3e"]` selector in section 27 *matches* Blackboard's inline
   value and is not a copy of the token.
-- Storage keys `darkModeEnabled` and `pausedSites`: `settings.js`, the default
-  `background.js` seeds, `popup.js` (the main switch), and the stubs in every
-  fixture.
+- Storage keys for the theme: `settings.js` `KEYS`, the default `background.js`
+  seeds, `popup.js` (`systemDark`), and the fixture stubs.
 - Command name `toggle-dark-mode`: `manifest.json`, `background.js`, `popup.js`,
   the `fixture-popup` stub.
 - Message type `DARKBOARD_PING`: `popup.js`, `background.js`, `content.js`.
@@ -508,7 +523,8 @@ Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next stor
   drifted (OKLab ΔE), and checks `SURFACES` against the CSS.
   `node test/sites.test.mjs` — the same ending; which origins are themed.
   `node test/due.test.js` — the same; what counts as due, and which links.
-  `node test/settings.test.js` — the same; dark or not, pausing, the shortcut.
+  `node test/settings.test.js` — the same; dark or not, pausing, the shortcut,
+  schedules across midnight and clock changes, the mirror.
 - **Fixtures:** serve the repo root with `python3 -m http.server 8899`, open
   `http://localhost:8899/test/<fixture>.html`, and call the `window.__*`
   helpers from DevTools or via claude-in-chrome `javascript_tool`. Most expose
@@ -517,7 +533,7 @@ Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next stor
 
 | Fixture | Covers |
 |---|---|
-| `fixture-fouc` | Gate before first paint, the mirror, pausing a site (`__scenario`) |
+| `fixture-fouc` | Gate before first paint, the mirror, pausing a site, a schedule and waking from sleep (`__scenario`) |
 | `fixture-stream` | Stream row killer on/off (`__fireToggle`, `?off`) |
 | `fixture-scrim`, `fixture-overlay` | Scrim modality, closed backdrops (`__setReducedTransparency`) |
 | `fixture-grades`, `grades/fixture-gradebook` | What counts as a grade, and what never may (answers, editors, syllabus weights): `await __check()`; split values, block vs inline hosts, and pills updating, not nesting and coming off: `await __lifecycle()` |
@@ -529,7 +545,7 @@ Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next stor
 | `fixture-semantics`, `fixture-overrides` | Status colours; inline catchers, striping, MUI label, section 38's light-border recolouring (`__borders`), the unboxed `has-filter` page title |
 | `fixture-progress` | Progress-bar track vs fill vs started stripes across plausible shapes, and fill-vs-track contrast ≥3:1 (`legibility`); the real learning-module bar was never observed |
 | `fixture-cards` | Course-card badge, collapsible Due section and the card-row layout, and the instructor name sitting on the card in dark mode (`instructorOffCard` empty), from live-shaped markup and API stubs (`?grades` to start with the badge on, `?dark`, `?warm`, `?keepOpen`, `?cardsCss=`, `?css=`; `__grades(bool)`, `__openDue`, `__layout`, `__rerender`, `__lateBetterCampus`, `__clickBadge`; data changing under an open page: `__freshness`; one tab, two students: `?grades` then `?grades&warm&user=2` and `__handover`; what it tells the worker: `__announced`, and whose count it may keep: `__ownership` with `?remembered=`) |
-| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|hosted\|company\|candidate\|other`, `?store=chrome\|edge`, `__clickSiteAction()`, `__clickDarkToggle()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach, `?due=` and `__checkDue()` for the due list, `__checkQuick()` for pause and shortcut); scan cost (`__run`) |
+| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|hosted\|company\|candidate\|other`, `?store=chrome\|edge`, `__clickSiteAction()`, `__clickDarkToggle()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach, `?due=` and `__checkDue()` for the due list, `__checkQuick()` for pause and shortcut, `__checkWhen()` for the menu); scan cost (`__run`) |
 
 - **Before/after comparisons:** `git show HEAD:src/content.js > test/.tmp-old-content.js`
   then `?impl=.tmp-old-content.js` (fouc, perf, gradebook); or

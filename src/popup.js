@@ -32,17 +32,47 @@ if (chrome.runtime.getManifest().update_url?.startsWith('https://edge.microsoft.
 // Writing the settings is the whole job: content.js follows them in every tab.
 // The switch is for every school, so pausing one leaves it where it is.
 const pauseAction = document.getElementById('pauseAction');
+const whenSelect  = document.getElementById('whenSelect');
+const hoursRow    = document.getElementById('hoursRow');
+const hoursFrom   = document.getElementById('hoursFrom');
+const hoursTo     = document.getElementById('hoursTo');
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const toField = (minutes) => new Date(0, 0, 1, 0, minutes).toTimeString().slice(0, 5);
+const fromField = (value) => { const [h, m] = value.split(':').map(Number); return h * 60 + m; };
 
 let stored = {};
 let school = null;
 
+// This page can see the computer's own theme, like any page and unlike a
+// frame, so it reports a change that no Blackboard tab was open to notice.
+const computerIsDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
+
+function statusFor(on, paused, now) {
+  if (paused) return 'PAUSED ON THIS SITE';
+  const word = on ? 'DARK' : 'LIGHT';
+  const next = DarkboardSettings.nextChange(stored, now);
+  switch (DarkboardSettings.modeOf(stored)) {
+    case 'hours': return next === null ? `${word} ALL DAY` : `${word} UNTIL ${clock.format(next)}`;
+    case 'system': return DarkboardSettings.isHeld(stored, now) ? `${word} FOR NOW` : `${word}, LIKE YOUR COMPUTER`;
+    default: return on ? 'ACTIVE — BLACKBOARD TABS' : 'INACTIVE';
+  }
+}
+
 function renderSwitch() {
-  const on = DarkboardSettings.isOn(stored);
+  const now = Date.now();
+  const on = DarkboardSettings.isOn(stored, now);
   const paused = on && DarkboardSettings.isPaused(stored, school);
+  const mode = DarkboardSettings.modeOf(stored);
+  const hours = DarkboardSettings.hoursOf(stored);
 
   toggle.checked = on;
   card.classList.toggle('active', on && !paused);
-  statusEl.textContent = !on ? 'INACTIVE' : paused ? 'PAUSED ON THIS SITE' : 'ACTIVE — BLACKBOARD TABS';
+  statusEl.textContent = statusFor(on, paused, now);
+  whenSelect.value = mode;
+  hoursRow.hidden = mode !== 'hours';
+  hoursFrom.value = toField(hours.from);
+  hoursTo.value = toField(hours.to);
   pauseAction.hidden = !on || !school;
   pauseAction.textContent = paused ? 'RESUME THIS SITE' : 'PAUSE THIS SITE';
 }
@@ -53,7 +83,21 @@ function save(changes) {
   renderSwitch();
 }
 
-toggle.addEventListener('change', () => save({ darkModeEnabled: toggle.checked }));
+toggle.addEventListener('change', () => save(DarkboardSettings.afterSwitch(stored, toggle.checked)));
+
+whenSelect.addEventListener('change', () => {
+  save({
+    ...DarkboardSettings.withSchedule(whenSelect.value),
+    ...(whenSelect.value === 'system' ? { systemDark: computerIsDark() } : {}),
+  });
+});
+
+for (const field of [hoursFrom, hoursTo]) {
+  field.addEventListener('change', () => {
+    if (!hoursFrom.value || !hoursTo.value) return;
+    save(DarkboardSettings.withSchedule('hours', { from: fromField(hoursFrom.value), to: fromField(hoursTo.value) }));
+  });
+}
 
 pauseAction.addEventListener('click', () => {
   save(DarkboardSettings.withPause(stored, school, !DarkboardSettings.isPaused(stored, school)));
@@ -63,7 +107,10 @@ pauseAction.addEventListener('click', () => {
 // does with it too, so the popup still says what the page is doing.
 chrome.storage.local.get(DarkboardSettings.KEYS, (result) => {
   stored = (!chrome.runtime.lastError && result) || {};
-  renderSwitch();
+  const change = DarkboardSettings.modeOf(stored) === 'system'
+    && DarkboardSettings.withSystem(stored, computerIsDark());
+  if (change) save(change);
+  else renderSwitch();
 });
 
 // ─── The keyboard shortcut ────────────────────────────────────────────────
@@ -284,9 +331,6 @@ async function removeSite(site) {
     return;
   }
 
-  // Enabled again some day, it should come back dark.
-  const { hostname } = site.url;
-  if (DarkboardSettings.isPaused(stored, hostname)) save(DarkboardSettings.withPause(stored, hostname, false));
   school = null;
   renderSwitch();
 

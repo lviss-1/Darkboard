@@ -25,6 +25,8 @@ There's also a grade colorizer that turns grades green, yellow or red. CSS can't
 
 One switch in the popup covers every Blackboard tab, and Alt+Shift+D does the same without opening it. You can also pause dark mode on one site and leave the rest dark.
 
+It doesn't have to be on all day either. Set the hours you want, or have it match your computer. Switch it by hand in between and it stays that way until the next change.
+
 ## Course cards
 
 Every card on your course list gets a "Due" section with anything overdue and everything due in the next two weeks. It starts closed, the header tells you how much is due and whether anything is late, and each course remembers whether you opened it. Every item links straight to the assignment.

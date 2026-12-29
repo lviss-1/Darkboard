@@ -32,6 +32,8 @@
       storage: { local: { get(_k, cb) { setTimeout(() => cb({ darkModeEnabled: !params.has('off') }), 0); }, set() {} }, onChanged: { addListener() {} } },
       runtime: { onMessage: { addListener() {} } },
     };
+    const followers = [];
+    window.chrome.storage.onChanged.addListener = (fn) => followers.push(fn);
   </script>
 
   <style>
@@ -81,6 +83,9 @@
       // still before Chrome takes its snapshot.
       await settle();
       want('while the print dialog is up', plain);
+      // Eight o'clock comes, or the shortcut is pressed in another window.
+      for (const fn of followers) fn({ pausedSites: { newValue: ['elsewhere.test'] } }, 'local');
+      want('settings changing meanwhile', plain);
       window.dispatchEvent(new Event('afterprint'));
       await settle();
       want('after printing', themed);

@@ -49,6 +49,7 @@
       --c-accent-light: #c9748e;
       --c-on:        #4ade80;
       --c-late:      #f87171;
+      --c-field-edge: #6e6e82;
       --c-off:       #3a3a42;
       --c-text:      #f0eee8;
       --c-muted:     #8a8490;
@@ -225,6 +226,39 @@
     }
 
     .card.active .status-text { color: var(--c-on); }
+
+    /* ── When it is on ──────────────────────────────────────── */
+    .when-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--c-muted);
+    }
+
+    .when-row[hidden] { display: none; }
+
+    .field {
+      flex: 1 1 0;
+      min-width: 0;
+      height: 26px;
+      padding: 0 6px;
+      border: 1px solid var(--c-field-edge);
+      border-radius: 7px;
+      background: var(--c-bg);
+      font: 400 12px 'DM Mono', monospace;
+      color: var(--c-text);
+      color-scheme: dark;
+    }
+
+    /* The icon takes the room AM and PM need; the field opens on a click. */
+    .field::-webkit-calendar-picker-indicator { display: none; }
+
+    .field:focus-visible {
+      outline: 2px solid var(--c-accent-light);
+      outline-offset: 1px;
+    }
 
     /* ── Pause, and the shortcut ────────────────────────────── */
     .quick-row {
@@ -524,7 +558,6 @@
     <div class="toggle-row">
       <div>
         <label class="toggle-title" for="darkToggle">DARK MODE</label>
-        <div class="toggle-subtitle">All enabled schools</div>
       </div>
       <label class="switch">
         <input type="checkbox" id="darkToggle" aria-label="Toggle dark mode" />
@@ -534,6 +567,18 @@
     <div class="status-row">
       <div class="status-dot"></div>
       <span class="status-text" id="statusText" aria-live="polite">INACTIVE</span>
+    </div>
+    <div class="when-row">
+      <select class="field" id="whenSelect" aria-label="When dark mode is on">
+        <option value="always">Always</option>
+        <option value="hours">Set hours</option>
+        <option value="system">Like computer</option>
+      </select>
+    </div>
+    <div class="when-row" id="hoursRow" hidden>
+      <input class="field" type="time" id="hoursFrom" aria-label="Dark from" />
+      <span>to</span>
+      <input class="field" type="time" id="hoursTo" aria-label="Dark until" />
     </div>
     <div class="quick-row">
       <button class="quick-action" id="pauseAction" type="button" hidden></button>

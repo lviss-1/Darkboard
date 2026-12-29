@@ -583,6 +583,11 @@ The title check matters beyond looks. A gradient clipped to text needs a
 transparent fill, so if the gradient ever fails to paint the title disappears
 entirely.
 
+**When it is on.** `await __checkWhen()` returns `{ failures: [] }` for `?when=always|hours|system` with `?hour=`,
+`?computer=dark` and `?held`: the switch, the words under it, what a press
+or a choice writes, and the list still ending above 600px with the hours
+showing.
+
 **Pause and shortcut.** `await __checkQuick()` returns `{ failures: [] }` for any
 `?site=`, with `?paused`, `?darkOff` and `?noShortcut`. Pause shows only on a
 school with dark mode on, writes `pausedSites` and leaves the main switch
@@ -958,6 +963,10 @@ nothing while still passing.
 | Paused on this site | light, mirror `off`, and no dark flash on the next load; another site's pause changes nothing |
 | Resumed while the main switch is off | stays light |
 | Storage that answers nothing | left on, and nothing thrown |
+| A mirror written at noon, read at 9pm, with hours set | dark before storage answers; and the other way round in the morning |
+| Open at 7:59:59pm | dark a second later, with nothing written |
+| Woken from sleep in another hour (`wakeAt`) | follows on `visibilitychange` |
+| Like the computer, in a frame | goes by the stored `systemDark`, never by what the frame is told |
 
 `?impl=` points at an alternative content script, the same convention
 `fixture-perf.html` uses:
@@ -1012,6 +1021,12 @@ paused and only there, and on when storage holds nothing or cannot be read. The
 shortcut is checked from every state, because its one promise is that the page
 in front changes.
 
+The schedule is checked across midnight, to the minute, and hour by hour over
+both weekends the clocks change (in New York time, which the test sets). What
+is switched by hand holds until the next change and no longer. Every mirror is
+written at one hour and read at four others, because that is what the first
+page of the evening does.
+
 ## sites.test.mjs
 
 ```bash
@@ -1055,6 +1070,13 @@ For the due list (1.6.0), the local page also signs students in with a
   asked;
 - the count survives the worker being stopped, and no title or date is in
   either storage area.
+
+For the schedule (1.6.0), with the computer's theme
+emulated on the page:
+
+- pages follow it and so do the frames in them, which cannot ask; a switch by
+  hand holds until it changes;
+- no permission is added: `getPermissionWarningsByManifest` is unchanged.
 
 For pause and the shortcut (1.6.0): pausing a school turns its open tabs and the
 files embedded in them light and leaves another school dark, and the shortcut
@@ -1140,8 +1162,8 @@ await __probe()   // { failures: [] }, with and without ?off
 
 It dispatches `beforeprint` and `afterprint` and checks that the gate, the
 inline stream override and the pills are gone in between, including after the
-microtask in which the attribute guard would restore the gate, and back
-afterwards.
+microtask in which the attribute guard would restore the gate and after a
+setting changes meanwhile, and back afterwards.
 
 Dispatched events prove the handlers, not Chrome. For that, print the page
 (⌘P, **Background graphics** on): the preview must be white, the embedded

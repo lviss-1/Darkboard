@@ -204,9 +204,15 @@ chrome.permissions.onAdded.addListener(async ({ origins = [] }) => {
   await injectIntoOpenTabs(sitePatternsFrom(origins, staticMatches()));
 });
 
-// Pages already themed stay themed until they reload; the popup says so.
-chrome.permissions.onRemoved.addListener(() => {
+// Pages already themed stay themed until they reload; the popup says so. A
+// pause goes with the access it was for, however that was taken away, or the
+// school would come back light if it is ever enabled again.
+chrome.permissions.onRemoved.addListener(async () => {
   syncSiteScripts();
+  const themed = [...staticMatches(), ...await grantedSitePatterns()];
+  const stored = await chrome.storage.local.get(DarkboardSettings.KEYS);
+  const change = DarkboardSettings.withPausesWhere(stored, (site) => themed.some((pattern) => covers(pattern, site)));
+  if (change) await chrome.storage.local.set(change);
 });
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {

@@ -106,6 +106,21 @@
       darkModeEnabled: params.has('darkOff') ? false : undefined,
       pausedSites: params.has('paused') ? [new URL(TAB_URL).hostname, 'elsewhere.test'] : undefined,
     };
+    // ?when=hours is 8pm to 7am, ?when=system like the computer, which is dark
+    // with ?computer=dark. ?hour= is the time it is, ?held a switch made by hand
+    // against either.
+    const WHEN = params.get('when') || 'always';
+    const HOUR = Number(params.get('hour') || 22);
+    const NOW = new Date(2027, 0, 20, HOUR).getTime();
+    const COMPUTER_DARK = params.get('computer') === 'dark';
+    if (WHEN === 'hours') STORED.darkSchedule = { mode: 'hours', from: 1200, to: 420 };
+    if (WHEN === 'system') STORED.darkSchedule = { mode: 'system' };
+    if (params.has('held')) {
+      STORED.systemDark = COMPUTER_DARK;
+      STORED.darkOverride = WHEN === 'hours'
+        ? { dark: HOUR < 20 && HOUR >= 7, until: new Date(2027, 0, HOUR >= 20 ? 21 : 20, HOUR >= 7 && HOUR < 20 ? 20 : 7).getTime() }
+        : { dark: !COMPUTER_DARK, system: COMPUTER_DARK };
+    }
 
     // The stub has to answer everything popup.js touches at load: the
     // manifest's content_scripts[0].matches, chrome.tabs.query both with and
@@ -118,6 +133,9 @@
     const STUB = `<base href="../">
       <script>
         window.__permissionCalls = [];
+        if (${WHEN === 'hours'}) Date.now = () => ${NOW};
+        window.matchMedia = ((native) => (query) => (query.includes('prefers-color-scheme')
+          ? { matches: ${COMPUTER_DARK}, addEventListener() {} } : native.call(window, query)))(window.matchMedia);
         window.__storageSets = [];
         window.__reloads = [];
         window.__opened = [];
@@ -363,6 +381,79 @@
       if (DUE === 'items') {
         const bottom = Math.round(el('dueCard').getBoundingClientRect().bottom);
         if (bottom > 600) failures.push(`what is due ends ${bottom}px down, past the 600 Chrome shows`);
+      }
+      check('sideways scroll', doc.documentElement.scrollWidth > win.innerWidth, false);
+      return { failures };
+    };
+
+    // When dark mode is on. For ?when=, with ?hour=, ?computer= and ?held.
+    window.__checkWhen = async function () {
+      const doc = await window.__ready;
+      const win = doc.defaultView;
+      await new Promise(r => setTimeout(r, 150));
+      const failures = [];
+      const check = (what, got, want) => {
+        if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const el = (id) => doc.getElementById(id);
+      if (!el('whenSelect')) return { failures: ['there is no way to choose when'] };
+      const shown = (id) => el(id).getClientRects().length > 0;
+      const state = () => [el('darkToggle').checked, el('statusText').textContent.replace(/\u202f/g, ' ')];
+      const pick = (id, value) => { el(id).value = value; el(id).dispatchEvent(new win.Event('change', { bubbles: true })); };
+      const lastSet = () => Object.assign({}, ...win.__storageSets);
+
+      const night = HOUR >= 20 || HOUR < 7;
+      const scheduled = { always: true, hours: night, system: COMPUTER_DARK }[WHEN];
+      const held = params.has('held');
+      const dark = held ? !scheduled : scheduled;
+      const until = night ? '7:00 AM' : '8:00 PM';
+      const words = dark ? 'DARK' : 'LIGHT';
+      const STATUS = {
+        always: 'ACTIVE — BLACKBOARD TABS',
+        hours: `${words} UNTIL ${until}`,
+        system: held ? `${words} FOR NOW` : `${words}, LIKE YOUR COMPUTER`,
+      }[WHEN];
+
+      check('at first', state(), [dark, STATUS]);
+      check('chosen', el('whenSelect').value, WHEN);
+      check('choices', [...el('whenSelect').options].map((o) => [o.value, o.textContent]), [['always', 'Always'], ['hours', 'Set hours'], ['system', 'Like computer']]);
+      check('hours shown', shown('hoursRow'), WHEN === 'hours');
+      if (WHEN === 'hours') check('hours', [el('hoursFrom').value, el('hoursTo').value], ['20:00', '07:00']);
+      check('labelled', ['whenSelect', 'hoursFrom', 'hoursTo'].map((id) => Boolean(el(id).getAttribute('aria-label'))), [true, true, true]);
+
+      win.__storageSets.length = 0;
+      el('darkToggle').click();
+      check('switched by hand', state()[0], !dark);
+      const wrote = lastSet();
+      if (WHEN === 'always') check('writes the switch', wrote, { darkModeEnabled: false });
+      else if (held) check('back to the schedule', wrote, { darkOverride: null });
+      else check('held against the schedule', [wrote.darkOverride.dark, Object.keys(wrote)], [!dark, ['darkOverride']]);
+
+      win.__storageSets.length = 0;
+      pick('whenSelect', 'hours');
+      check('hours chosen', [lastSet().darkSchedule, lastSet().darkOverride, shown('hoursRow')], [{ mode: 'hours', from: 1200, to: 420 }, null, true]);
+      pick('hoursFrom', '21:30');
+      check('hours changed', lastSet().darkSchedule, { mode: 'hours', from: 1290, to: 420 });
+      win.__storageSets.length = 0;
+      pick('hoursTo', '');
+      check('an emptied time writes nothing', win.__storageSets, []);
+      pick('whenSelect', 'system');
+      check('computer chosen', [lastSet().darkSchedule, lastSet().systemDark, state()[0], shown('hoursRow')], [{ mode: 'system' }, COMPUTER_DARK, COMPUTER_DARK, false]);
+      pick('whenSelect', 'always');
+      check('always chosen', [lastSet().darkSchedule, state()], [null, [true, 'ACTIVE — BLACKBOARD TABS']]);
+
+      pick('whenSelect', 'hours');
+      for (const id of ['whenSelect', 'hoursFrom', 'hoursTo']) {
+        const style = win.getComputedStyle(el(id));
+        const ratio = __contrast(style.color, style.backgroundColor);
+        if (ratio < 4.5) failures.push(`${id} is ${ratio.toFixed(2)}:1`);
+        if (parseFloat(style.fontSize) < 11) failures.push(`${id} is ${style.fontSize}`);
+        if (el(id).getBoundingClientRect().height < 24) failures.push(`${id} is ${el(id).getBoundingClientRect().height}px tall`);
+        if (__contrast(style.borderTopColor, win.getComputedStyle(el('mainCard')).backgroundColor) < 3) failures.push(`${id} has no visible edge`);
+      }
+      if (DUE === 'items') {
+        const bottom = Math.round(el('dueCard').getBoundingClientRect().bottom);
+        if (bottom > 600) failures.push(`with hours showing, what is due ends ${bottom}px down, past the 600 Chrome shows`);
       }
       check('sideways scroll', doc.documentElement.scrollWidth > win.innerWidth, false);
       return { failures };

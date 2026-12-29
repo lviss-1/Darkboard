@@ -64,6 +64,10 @@ function writeMirror(enabled) {
 const MARK = 'data-darkboard-bg';
 const SCRIM_MARK = 'data-darkboard-scrim';
 const DOT_MARK = 'data-darkboard-dot';
+// 'host' on an element of Blackboard's that wears the pill itself, 'wrap' on a
+// span of ours. Undoing the first strips attributes; undoing the second
+// removes the element.
+const PILL_MARK = 'data-darkboard-pill';
 
 // Kept in sync by init() and the message listener so the observers can
 // read it synchronously without an async storage round-trip. Seeded from the
@@ -75,6 +79,7 @@ let streamObserver = null;
 let gradeObserver = null;
 let transparencyQuery = null;
 let onTransparencyChange = null;
+let onRouteChange = null;
 
 function setDarkMode(enabled) {
   // Guarded because this now runs as the very first thing the script does,
@@ -111,15 +116,30 @@ function whenDomReady(fn) {
 //
 // A host outside the curated map gets DEFAULT_BASE rather than nothing: the
 // stylesheet's :root values are Iona maroon, which is wrong on any other
-// school's pages.
+// school's pages. A frame is asked about under its own host first and then
+// under the page's, because content Blackboard serves from blackboardcdn.com
+// belongs to whichever school embeds it.
 //
 // Everything here is best-effort. The stylesheet's own :root values remain the
 // last fallback, so an unusable brand colour or accent.js failing to load
 // leaves the theme exactly as it ships.
+function topHostname() {
+  const ancestors = location.ancestorOrigins;
+  if (!ancestors || !ancestors.length) return location.hostname;
+  try {
+    return new URL(ancestors[ancestors.length - 1]).hostname;
+  } catch (e) {
+    // A sandboxed ancestor reports the string "null".
+    return location.hostname;
+  }
+}
+
 function applyAccent() {
   if (typeof DarkboardAccent === 'undefined') return;
 
-  const base = DarkboardAccent.baseFor(location.hostname) ?? DarkboardAccent.DEFAULT_BASE;
+  const base = DarkboardAccent.baseFor(location.hostname)
+    ?? DarkboardAccent.baseFor(topHostname())
+    ?? DarkboardAccent.DEFAULT_BASE;
   if (!base) return;
 
   const ramp = DarkboardAccent.derive(base);
@@ -173,7 +193,13 @@ function init() {
   });
 }
 
-chrome.runtime.onMessage.addListener((message) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // The popup asking whether this page still has a live DarkBoard in it.
+  if (message.type === 'DARKBOARD_PING') {
+    sendResponse({ ok: true });
+    return;
+  }
+
   if (message.type !== 'BB_DARK_MODE_TOGGLE') return;
 
   _darkEnabled = message.enabled;
@@ -202,7 +228,7 @@ chrome.runtime.onMessage.addListener((message) => {
 // observer firing and the callback completing.
 function watchForAttributeStrip() {
   const observer = new MutationObserver(() => {
-    if (_darkEnabled && !document.documentElement.hasAttribute(ATTR)) {
+    if (_darkEnabled && !_printing && !document.documentElement.hasAttribute(ATTR)) {
       setDarkMode(true);
     }
   });
@@ -210,6 +236,30 @@ function watchForAttributeStrip() {
   observer.observe(document.documentElement, {
     attributes: true,
     attributeFilter: [ATTR],
+  });
+}
+
+// ─── Printing ─────────────────────────────────────────────────────────────
+// With background graphics on, a dark page prints as a sheet of black ink, so
+// the page goes to the printer the way Blackboard drew it. Chrome lays the
+// page out after beforeprint returns, and the attribute guard above runs in
+// between, which is why it has to know. Every frame receives both events.
+let _printing = false;
+
+function watchForPrint() {
+  window.addEventListener('beforeprint', () => {
+    if (!_darkEnabled) return;
+    _printing = true;
+    stopEnhancements();
+    setDarkMode(false);
+  });
+
+  window.addEventListener('afterprint', () => {
+    if (!_printing) return;
+    _printing = false;
+    if (!_darkEnabled) return;
+    setDarkMode(true);
+    whenDomReady(startEnhancements);
   });
 }
 
@@ -776,8 +826,8 @@ function revertEventDots() {
 
 // A hint, not a gate. These were guesses at Blackboard's class names, and when
 // they matched nothing the walk reached nothing and the feature silently died.
-// They now only help answer whether a bare integer pair is a score or a date,
-// alongside the URL check below.
+// They now only help answer whether a bare value is a grade, alongside the URL
+// check below.
 const GRADEBOOK_SELECTORS = [
   'bb-grades-student-attempts',
   'bb-grades-student',
@@ -803,6 +853,10 @@ const GRADEBOOK_ROOTS = GRADEBOOK_SELECTORS.join(',');
 const FRACTION = /^(?:[a-z ]{0,12}[:\-]\s*)?(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*(?:points?|pts?)?$/i;
 const PERCENTAGE = /^(?:[a-z ]{0,12}[:\-]\s*)?(\d+(?:\.\d+)?)\s*%$/i;
 
+// What a value has to call itself to count as a grade outside a gradebook. The
+// word sits against the delimiter so that "Grade weight: 20%" is not one.
+const GRADE_LABEL = /^(?:[a-z ]+ )?(?:grades?|scores?|marks?)(?: posted)?\s*[:\-]/i;
+
 const DATE_WORDS = /\b(due|sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tue|wed|thu|fri|sat)\b/i;
 const COUNTER_WORDS = /\b(attempts?|questions?|pages?|steps?|items?|modules?|slides?|versions?|try|tries|credits?|characters?|words?)\b/i;
 const PROGRESS_WORDS = /\b(complete|completed|progress|remaining|attendance|viewed|watched)\b/i;
@@ -815,24 +869,50 @@ const INLINE_HOSTS = new Set(['SPAN', 'B', 'STRONG', 'EM', 'I', 'A', 'LABEL', 'S
 // Scanning is no longer confined to known containers, so the walk now reaches
 // text that is not rendered prose. Wrapping a node inside one of these would be
 // invisible at best and would corrupt inline JSON at worst.
-const CARD_MARK_SELECTOR = '[data-darkboard-card]';
 const SKIP_HOSTS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'TITLE']);
 
-// Whether a bare integer pair should read as a score rather than a date. The
-// URL is the durable signal: Blackboard's gradebook lives at a /grades path,
-// where a JSS-generated container class name can be renamed at any time. The
-// container match stays as a fallback for grade widgets on other pages.
+// Text the walk must not restyle: a pill already drawn (refreshed instead), a
+// course card (it stamps its own status, and pilling that would nest a pill in
+// a pill), and anything the student is writing. Wrapping text inside an editor
+// puts our markup into their submission and throws the caret out of the word.
+const PILL_SELECTOR = `[${PILL_MARK}]`;
+const CLAIMED = [
+  PILL_SELECTOR,
+  '[data-darkboard-card]',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[role="textbox"]',
+].join(',');
+
+// Whether a bare value should read as a grade. The URL is the durable signal:
+// Blackboard's gradebook lives at a /grades path, where a JSS-generated
+// container class name can be renamed at any time. The container match stays
+// as a fallback for grade widgets on other pages.
 function inGradebookContext(el) {
   return /\/grades(\/|$)/.test(location.pathname) || !!el.closest(GRADEBOOK_ROOTS);
 }
 
-// "9/19" and "9/10" are structurally identical; only context separates a date
-// from a quiz score. Inside a gradebook it is a score. Anywhere else a bare
-// pair in calendar range, with no label and no unit, is read as a date.
-function looksLikeDate(text, earned, total) {
-  if (!Number.isInteger(earned) || !Number.isInteger(total)) return false;
-  if (/[:\-]/.test(text) || /\b(points?|pts?)\b/i.test(text)) return false;
-  return earned >= 1 && earned <= 12 && total >= 1 && total <= 31;
+// The choices of a test question are bare values too, and colouring 95% green
+// beside a red 25% reads as a hint. Checked in a gradebook as well, because a
+// test can be opened from there. The control is usually beside the text rather
+// than around it, hence the short climb; a row is as far as one choice
+// reaches, so a checkbox elsewhere in a table does not silence the table.
+const CHOICE_CONTROLS = 'input[type="radio"],input[type="checkbox"],[role="radio"],[role="checkbox"]';
+const CHOICE_REACH = 2;
+
+function isAnswerChoice(el) {
+  if (el.closest('[role="radio"],[role="checkbox"],[role="option"]')) return true;
+
+  const label = el.closest('label');
+  if (label && label.control && label.control.matches(CHOICE_CONTROLS)) return true;
+
+  let scope = el;
+  for (let climbed = 0; climbed <= CHOICE_REACH; climbed++) {
+    if (!scope || scope === document.body) return false;
+    if (scope.querySelector(CHOICE_CONTROLS)) return true;
+    if (scope.matches('tr,[role="row"]')) return false;
+    scope = scope.parentElement;
+  }
+  return false;
 }
 
 // A value split across elements, such as <span>7.5</span> / <span>10</span>,
@@ -846,6 +926,16 @@ const MAX_FRAGMENT_LENGTH = 8;
 const MAX_SPLIT_CHILDREN = 4;
 const MAX_ESCALATION = 3;
 
+// Escalation stops here. The pill wraps everything its host contains, and a
+// span between a row and its cells, or a list and its items, takes the
+// structure apart.
+const STRUCTURE = [
+  'body', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'ul', 'ol', 'dl',
+  '[role="table"]', '[role="grid"]', '[role="rowgroup"]', '[role="row"]', '[role="list"]',
+].join(',');
+
+const collapse = (text) => text.replace(/\s+/g, ' ').trim();
+
 function gradeStatusFor(el, text) {
   if (!text) return null;
   if (DATE_WORDS.test(text) || COUNTER_WORDS.test(text) || PROGRESS_WORDS.test(text)) return null;
@@ -855,16 +945,19 @@ function gradeStatusFor(el, text) {
   let pct;
 
   if (fractional) {
-    const earned = parseFloat(fractional[1]);
     const total = parseFloat(fractional[2]);
     if (total <= 0) return null;
-    if (!inGradebookContext(el) && looksLikeDate(text, earned, total)) return null;
-    pct = (earned / total) * 100;
+    pct = (parseFloat(fractional[1]) / total) * 100;
   } else {
     const percentage = text.match(PERCENTAGE);
     if (!percentage) return null;
     pct = parseFloat(percentage[1]);
   }
+
+  // "9/19" the date, "20%" the exam's weight and "9/10" the score are the same
+  // text; only context separates them.
+  if (!GRADE_LABEL.test(text) && !inGradebookContext(el)) return null;
+  if (isAnswerChoice(el)) return null;
 
   return statusForPercent(pct);
 }
@@ -875,17 +968,21 @@ function statusForPercent(pct) {
   return pct >= 90 ? 'good' : pct >= 80 ? 'fair' : pct >= 70 ? 'average' : 'poor';
 }
 
-// A block host carries no mark of its own, so the wrapper is what says "done".
-function alreadyPilled(el) {
-  if (el.dataset.gradeStatus) return true;
-  const first = el.firstElementChild;
-  return !!first && first.classList.contains('darkboard-pill');
+// The text each pill was drawn for. A pill is judged again only when this
+// changes: the verdict also depends on the address, and a gradebook left
+// mounted under another page must not lose its pills to an unrelated rescan.
+const pillText = new WeakMap();
+
+function drawPill(pill, kind, status) {
+  pill.classList.add('darkboard-pill');
+  pill.dataset.gradeStatus = status;
+  pill.setAttribute(PILL_MARK, kind);
 }
 
 function stampGrade(el, status, node) {
   if (INLINE_HOSTS.has(el.tagName)) {
-    el.dataset.gradeStatus = status;
-    el.classList.add('darkboard-pill');
+    drawPill(el, 'host', status);
+    pillText.set(el, collapse(el.textContent));
     return;
   }
 
@@ -893,51 +990,79 @@ function stampGrade(el, status, node) {
   // wrapper away, the host is left unmarked and the next pass re-wraps it;
   // marking the host would make that repair impossible.
   const pill = document.createElement('span');
-  pill.className = 'darkboard-pill';
-  pill.dataset.gradeStatus = status;
+  drawPill(pill, 'wrap', status);
 
   if (node) {
     node.replaceWith(pill);
     pill.appendChild(node);
+  } else {
+    while (el.firstChild) pill.appendChild(el.firstChild);
+    el.appendChild(pill);
+  }
+  pillText.set(pill, collapse(pill.textContent));
+}
+
+// Hands back the nodes Blackboard drew rather than copies of them, since its
+// framework may still hold references to them.
+function removePill(pill) {
+  if (pill.getAttribute(PILL_MARK) === 'wrap') {
+    pill.replaceWith(...pill.childNodes);
     return;
   }
+  pill.classList.remove('darkboard-pill');
+  if (!pill.classList.length) pill.removeAttribute('class');
+  pill.removeAttribute('data-grade-status');
+  pill.removeAttribute(PILL_MARK);
+}
 
-  while (el.firstChild) pill.appendChild(el.firstChild);
-  el.appendChild(pill);
+function refreshPill(pill) {
+  const text = collapse(pill.textContent);
+  if (pillText.get(pill) === text) return;
+
+  const status = gradeStatusFor(pill, text);
+  if (!status) {
+    removePill(pill);
+    return;
+  }
+  drawPill(pill, pill.getAttribute(PILL_MARK), status);
+  pillText.set(pill, text);
+}
+
+function revertGrades() {
+  for (const pill of document.querySelectorAll(PILL_SELECTOR)) removePill(pill);
 }
 
 function considerGradeText(node) {
   const el = node.parentElement;
   if (!el || SKIP_HOSTS.has(el.tagName)) return;
-  // course-cards.js stamps its own status on the badge; pilling its text again
-  // would nest a pill inside a pill.
-  if (el.closest(CARD_MARK_SELECTOR)) return;
 
-  const text = node.data.replace(/\s+/g, ' ').trim();
+  const claimed = el.closest(CLAIMED);
+  if (claimed) {
+    if (claimed.hasAttribute(PILL_MARK)) refreshPill(claimed);
+    return;
+  }
+
+  const text = collapse(node.data);
   if (!text) return;
 
-  if (!alreadyPilled(el)) {
-    const status = gradeStatusFor(el, text);
-    if (status) {
-      stampGrade(el, status, node);
-      return;
-    }
+  const status = gradeStatusFor(el, text);
+  if (status) {
+    stampGrade(el, status, node);
+    return;
   }
 
   if (text.length > MAX_FRAGMENT_LENGTH || !NUMERIC_FRAGMENT.test(text)) return;
 
   let ancestor = el.parentElement;
   for (let depth = 0; depth < MAX_ESCALATION && ancestor; depth++) {
-    if (SKIP_HOSTS.has(ancestor.tagName)) return;
+    if (SKIP_HOSTS.has(ancestor.tagName) || ancestor.matches(STRUCTURE)) return;
     if (ancestor.childElementCount > MAX_SPLIT_CHILDREN) return;
+    if (ancestor.querySelector(PILL_SELECTOR)) return;
 
-    if (!alreadyPilled(ancestor)) {
-      const combined = ancestor.textContent.replace(/\s+/g, ' ').trim();
-      const status = gradeStatusFor(ancestor, combined);
-      if (status) {
-        stampGrade(ancestor, status, null);
-        return;
-      }
+    const combined = gradeStatusFor(ancestor, collapse(ancestor.textContent));
+    if (combined) {
+      stampGrade(ancestor, combined, null);
+      return;
     }
 
     ancestor = ancestor.parentElement;
@@ -960,6 +1085,22 @@ function scanGrades(roots) {
   for (const root of (roots && roots.length) ? roots : [document.body]) {
     walkGrades(root);
   }
+}
+
+// characterData catches Angular rewriting text in place, which happens in
+// table cells without any element being added or removed.
+const GRADE_OBSERVER_CONFIG = {
+  childList: true,
+  subtree: true,
+  characterData: true,
+};
+
+// Wrapping a value is a childList mutation, which is what gradeObserver
+// watches, so it stands down for its own writes the way streamObserver does.
+function runGradePass(roots) {
+  if (gradeObserver) gradeObserver.disconnect();
+  scanGrades(roots);
+  if (gradeObserver) gradeObserver.observe(document.body, GRADE_OBSERVER_CONFIG);
 }
 
 function startEnhancements() {
@@ -996,28 +1137,38 @@ function startEnhancements() {
   // Also starts the observation, via the reconnect at the end of the pass.
   runStreamPass(null);
 
-  // characterData catches Angular rewriting text in place, which happens in
-  // table cells without any element being added or removed.
   const gradePending = new Set();
   let gradeRafPending = false;
-  gradeObserver = new MutationObserver((records) => {
-    collectMutationRoots(records, gradePending);
+  const scheduleGradePass = () => {
     if (gradeRafPending) return;
     gradeRafPending = true;
     requestAnimationFrame(() => {
       gradeRafPending = false;
       const roots = resolveRoots(gradePending);
       gradePending.clear();
-      if (roots.length) scanGrades(roots);
+      if (roots.length) runGradePass(roots);
     });
+  };
+
+  gradeObserver = new MutationObserver((records) => {
+    collectMutationRoots(records, gradePending);
+    scheduleGradePass();
   });
 
-  scanGrades(null);
-  gradeObserver.observe(document.body, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-  });
+  // Whether a bare value is a grade depends on the address, and Ultra changes
+  // that without a load and possibly after drawing the page, when no mutation
+  // is left to trigger a pass.
+  let scannedPath = location.pathname;
+  onRouteChange = () => {
+    if (location.pathname === scannedPath) return;
+    scannedPath = location.pathname;
+    gradePending.add(document.body);
+    scheduleGradePass();
+  };
+  if (window.navigation) window.navigation.addEventListener('currententrychange', onRouteChange);
+
+  // Also starts the observation, via the reconnect at the end of the pass.
+  runGradePass(null);
 }
 
 function stopEnhancements() {
@@ -1036,11 +1187,18 @@ function stopEnhancements() {
   transparencyQuery = null;
   onTransparencyChange = null;
 
+  if (window.navigation && onRouteChange) {
+    window.navigation.removeEventListener('currententrychange', onRouteChange);
+  }
+  onRouteChange = null;
+
   revertStreamDark();
   revertScrims();
   revertEventDots();
+  revertGrades();
 }
 
 init();
 
 whenDomReady(watchForAttributeStrip);
+watchForPrint();

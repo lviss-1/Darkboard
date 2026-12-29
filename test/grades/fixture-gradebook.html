@@ -5,13 +5,17 @@
   <title>Darkboard fixture — real gradebook shape</title>
 
   <script>
-    // Browsers pause requestAnimationFrame in a hidden tab and the grade
-    // observer debounces through it, so without this nothing gets stamped.
+    // Both observers debounce through requestAnimationFrame, which a hidden tab
+    // pauses. An occluded pane reports document.hidden false and still never
+    // runs a frame, so a timer races every frame and the first one wins.
     (function () {
       const native = window.requestAnimationFrame.bind(window);
       window.requestAnimationFrame = function (fn) {
-        if (document.hidden) return setTimeout(() => fn(performance.now()), 0);
-        return native(fn);
+        let ran = false;
+        const once = (t) => { if (!ran) { ran = true; fn(t); } };
+        native(once);
+        setTimeout(() => once(performance.now()), 50);
+        return 0;
       };
     })();
 
@@ -78,12 +82,18 @@
     <span id="current-grade">80%</span>
   </div>
 
+  <!-- __lifecycle() builds here, so nothing above it changes shape. -->
+  <div id="bench"></div>
+
   <script>
     (function () {
       const listeners = [];
       window.chrome = {
         storage: { local: { get(_k, cb) { setTimeout(() => cb({ darkModeEnabled: true }), 0); }, set() {} } },
         runtime: { onMessage: { addListener(fn) { listeners.push(fn); } } },
+      };
+      window.__fireToggle = (enabled) => {
+        for (const fn of listeners) fn({ type: 'BB_DARK_MODE_TOGGLE', enabled }, {}, () => {});
       };
     })();
 
@@ -104,6 +114,117 @@
         color: pill && getComputedStyle(pill).color,
         text: host.textContent.trim(),
       };
+    };
+
+    // What happens to a pill after it is drawn: the text under it changes, the
+    // page around it is rescanned, the theme is switched off.
+    window.__lifecycle = async function () {
+      await __cssReady;
+      await __scriptReady;
+      const settle = () => new Promise((r) => setTimeout(r, 200));
+      const bench = document.getElementById('bench');
+      const pills = (root = bench) => [...root.querySelectorAll('.darkboard-pill')];
+      const failures = [];
+      const check = (what, got, want) => {
+        if (JSON.stringify(got) !== JSON.stringify(want)) {
+          failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+        }
+      };
+      const draw = async (html) => { bench.innerHTML = html; await settle(); };
+      // Enough separate roots that resolveRoots widens to <body> and every
+      // text node on the page is considered again.
+      const rescanAll = async () => {
+        const noise = Array.from({ length: 60 }, () => document.createElement('i'));
+        document.body.append(...noise);
+        await settle();
+        for (const n of noise) n.remove();
+        await settle();
+      };
+      await settle();
+
+      // Text rewritten in place, on an inline host that wears the pill itself.
+      await draw('<span id="live">70%</span>');
+      const live = document.getElementById('live');
+      check('inline 70%', live.dataset.gradeStatus, 'average');
+      live.firstChild.data = '98%';
+      await settle();
+      check('inline 70% → 98%', live.dataset.gradeStatus, 'good');
+      live.firstChild.data = 'Not graded';
+      await settle();
+      check('inline → Not graded', [live.dataset.gradeStatus ?? null, pills().length], [null, 0]);
+      live.firstChild.data = '85%';
+      await settle();
+      check('inline graded again', live.dataset.gradeStatus, 'fair');
+
+      // The same on a block host, where the pill is a wrapper of ours. The
+      // text node has to survive: the framework may hold a reference to it.
+      await draw('<div role="cell" id="block">7.5 / 10</div>');
+      const block = document.getElementById('block');
+      const text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode();
+      check('block 7.5 / 10', pills().map((p) => p.dataset.gradeStatus), ['average']);
+      text.data = '9.5 / 10';
+      await settle();
+      check('block → 9.5 / 10', pills().map((p) => p.dataset.gradeStatus), ['good']);
+      text.data = 'Not graded';
+      await settle();
+      check('block → Not graded', block.innerHTML, 'Not graded');
+      check('block keeps its own text node', text.parentNode === block, true);
+
+      // One half of a split score changing.
+      await draw('<div role="cell" id="split"><span>7</span> / <span>10</span></div>');
+      check('split 7 / 10', pills().map((p) => p.dataset.gradeStatus), ['average']);
+      document.createTreeWalker(document.getElementById('split'), NodeFilter.SHOW_TEXT).nextNode().data = '9';
+      await settle();
+      check('split → 9 / 10', pills().map((p) => p.dataset.gradeStatus), ['good']);
+
+      // Wrappers around a lone value must not each get a pill of their own.
+      await draw('<div><div><div>95%</div></div></div><p><b><span>85%</span></b></p>');
+      for (let i = 0; i < 3; i++) await rescanAll();
+      check('one pill per value after rescans', pills().map((p) => p.dataset.gradeStatus), ['good', 'fair']);
+
+      // Rows and lists whose only text is a score keep their structure.
+      const structures = {
+        tr: '<table><tbody><tr><td></td><td>45 / 50</td><td></td></tr></tbody></table>',
+        'tr, split': '<table><tbody><tr><td><b>45</b> /</td><td><b>50</b></td></tr></tbody></table>',
+        'role=row, split': '<div role="row"><div role="cell">45 /</div><div role="cell">50</div></div>',
+        'ul, split': '<ul><li>45 /</li><li>50</li></ul>',
+      };
+      for (const [name, html] of Object.entries(structures)) {
+        await draw(html);
+        await rescanAll();
+        const kids = [...bench.querySelector('tr, [role="row"], ul').children].map((c) => c.tagName);
+        check(`${name}: children`, kids.includes('SPAN'), false);
+      }
+
+      // Off means the page as Blackboard drew it.
+      const original = '<div role="cell">9 / 10</div><span class="own">80%</span><b>75%</b>'
+        + '<div role="cell"><span>8</span> / <span>10</span></div>';
+      await draw(original);
+      check('pills before switching off', pills().length, 4);
+      __fireToggle(false);
+      await settle();
+      check('markup after switching off', bench.innerHTML, original);
+      check('pills anywhere after switching off', pills(document).length, 0);
+      __fireToggle(true);
+      await settle();
+      check('pills after switching back on', pills().length, 4);
+
+      // Ultra can draw the gradebook before it changes the address. Nothing in
+      // the DOM moves when the address catches up.
+      const here = location.pathname;
+      history.pushState(null, '', '/ultra/courses/_1_1/outline');
+      await draw('<div role="cell">9 / 10</div>');
+      check('bare value off a /grades path', pills().length, 0);
+      history.pushState(null, '', '/ultra/courses/_1_1/grades');
+      await settle();
+      check('the same value once the address is /grades', pills().length, 1);
+      history.pushState(null, '', '/ultra/courses/_1_1/outline');
+      await rescanAll();
+      check('a drawn pill survives leaving the path', pills().length, 1);
+      history.pushState(null, '', here);
+
+      bench.replaceChildren();
+      return { failures };
     };
 
     window.__scriptReady = new Promise((resolve) => {

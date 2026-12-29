@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<!-- Printing. The theme has to be gone before the page is laid out for paper
+     and back afterwards, in embedded frames as well.
+
+     __probe() dispatches the two events by hand. The PDF check in
+     test/README.md is the one that goes through Chrome's own printing.
+
+     ?off   loads with dark mode already switched off.
+     ?frame is this page inside its own iframe. -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Darkboard fixture — printing</title>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    // The mirror survives between runs on this origin and would otherwise
+    // decide the opening frame of the next one.
+    localStorage.removeItem('darkboard.enabled');
+
+    window.__cssReady = new Promise((resolve) => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = '../src/dark-mode.css?cb=' + Date.now();
+      link.onload = resolve;
+      link.onerror = resolve;
+      document.head.appendChild(link);
+    });
+
+    window.chrome = {
+      storage: { local: { get(_k, cb) { setTimeout(() => cb({ darkModeEnabled: !params.has('off') }), 0); }, set() {} } },
+      runtime: { onMessage: { addListener() {} } },
+    };
+  </script>
+
+  <style>
+    /* An id rule outranks the stylesheet, so this row is only dark because
+       content.js wrote an inline !important on it. */
+    #row { background-color: #fff !important; padding: 12px; }
+    iframe { width: 100%; height: 140px; border: 0; }
+  </style>
+</head>
+<body>
+  <h1>Lecture 4 notes</h1>
+  <p>A paragraph a student wants on paper.</p>
+  <ul class="activity-group"><li class="stream-item-container" id="row">A stream row</li></ul>
+  <p>Score: <b id="grade">Score: 95%</b></p>
+
+  <script>
+    if (!params.has('frame')) {
+      const frame = document.createElement('iframe');
+      frame.src = location.pathname + '?frame' + (params.has('off') ? '&off' : '');
+      document.body.appendChild(frame);
+    }
+
+    const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+
+    const state = () => ({
+      gate: document.documentElement.hasAttribute('data-bb-dark'),
+      rowInline: document.getElementById('row').style.backgroundColor,
+      pills: document.querySelectorAll('.darkboard-pill').length,
+    });
+
+    window.__probe = async function () {
+      await __cssReady;
+      await __scriptReady;
+      await settle();
+      const failures = [];
+      const want = (when, expected) => {
+        const got = JSON.stringify(state());
+        if (got !== JSON.stringify(expected)) failures.push(`${when}: ${got}, expected ${JSON.stringify(expected)}`);
+      };
+      const plain = { gate: false, rowInline: '', pills: 0 };
+      const themed = params.has('off') ? plain : { gate: true, rowInline: 'rgb(10, 10, 12)', pills: 1 };
+
+      want('before printing', themed);
+      window.dispatchEvent(new Event('beforeprint'));
+      want('as the page is laid out', plain);
+      // The guard that restores the gate runs a microtask later, which is
+      // still before Chrome takes its snapshot.
+      await settle();
+      want('while the print dialog is up', plain);
+      window.dispatchEvent(new Event('afterprint'));
+      await settle();
+      want('after printing', themed);
+
+      return { failures };
+    };
+
+    window.__scriptReady = new Promise((resolve) => {
+      const s = document.createElement('script');
+      s.src = (params.get('impl') || '../src/content.js') + '?cb=' + Date.now();
+      s.onload = resolve;
+      document.body.appendChild(s);
+    });
+  </script>
+</body>
+</html>

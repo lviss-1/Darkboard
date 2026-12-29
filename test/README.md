@@ -208,10 +208,10 @@ exercises the real popup path:
 
 | Run | Expected |
 |---|---|
-| default (switch off) | No badge on any card; Due sections, links and gaps unchanged; **5 requests** (1 due + 4 item links), none to `users/me` or `gradebook` |
-| `await __grades(true)` | Badges `98.05%` and `B` appear without a reload; exactly 9 new requests (`users/me`, 5 columns, 3 grades) |
+| default (switch off) | No badge on any card; Due sections, links and gaps unchanged; **6 requests** (1 identity + 1 due + 4 item links), none to `gradebook` |
+| `await __grades(true)` | Badges `98.05%` and `B` appear without a reload; exactly 8 new requests (5 columns, 3 grades) |
 | `await __grades(false)` | Badges removed; 0 new requests; 5 Due sections untouched |
-| `?grades` cold / `?grades&warm` | 14 / 0 requests, as in 1.4.0 |
+| `?grades` cold / `?grades&warm` | 14 / 1 requests; the one is `users/me` |
 
 **The instructor name.** Each card's status line carries the live
 `bb-username` → `bb-ui-username` → `div` → `div` → `bdi` chain, read from the
@@ -249,8 +249,25 @@ await __clickBadge()       // cardClicksFromOurs 0; the card's own title still o
 await __lateBetterCampus() // _102_1 marks 0
 ```
 
-`?warm&keepOpen` after that gives `requests: 0`, with `_101_1` open and the
+`?warm&keepOpen` after that gives `requests: 1`, with `_101_1` open and the
 rest closed.
+
+**Whose data it is.** sessionStorage belongs to the tab and survives signing
+out. Until 1.4.2 a warm load made no request, so nothing noticed when the next
+student on a shared computer was shown the last one's grade. Each of these
+needs two loads in the same tab:
+
+| Load `?grades`, then | Run | Expected |
+|---|---|---|
+| `?grades&warm&user=2` | `await __handover()` | `failures: []`: `98.05%` never on screen, not for a frame (`__badgesSeen`), and the cache now owned by `_901_1` |
+| `?grades&warm&whoami=503` | `await __unidentified()` | `failures: []`: nothing drawn from the cache, the Due list fetched live, no retry per mutation |
+
+**Data changing under an open page.** On `?grades`, `await __freshness()`
+returns `failures: []`. It moves the page's clock with `__advance(ms)` and
+checks that a badge follows its grade, survives a failed request and goes when
+the grade is withdrawn; and that coming back to `/ultra/course` a minute later
+drops work just handed in, costs one lookup for the one item new to the list,
+and asks nothing after a quick visit. `?js=` swaps `course-cards.js`.
 
 **The dead-space check.** `__layout()` reports each card's `gap`: the distance
 from the title text (the `<h4>`, not the link, which stretches with its grid
@@ -285,9 +302,20 @@ ends in a delimiter, which is what separates `Score: 47 / 50` from
 `Question 4 / 10`. Keyword guards reject counter and progress vocabulary that
 would otherwise slip through a labelled form such as `Attempt: 1 / 3`.
 
-`9/19` and `9/10` are structurally identical, so context decides: inside a
-gradebook the pair is a score, and anywhere else a bare pair in calendar range
-with no label and no unit is read as a date.
+`9/19` the date, `20%` the exam's weight and `9/10` the score are the same
+text, so context decides: inside a gradebook a bare value is a grade, and
+anywhere else it has to name itself one (`Score:`, `Grade posted:`). Until
+1.4.2 any bare value counted, which coloured syllabus weights red and the
+choices of a test question by their value.
+
+```js
+await __check()   // { failures: [] }
+```
+
+runs every row below, then types `46/50` into a `contenteditable` and checks
+that the markup and the caret are untouched. Before 1.4.2 it reported 14
+failures, among them our `<span>`s inside the editor. `?impl=` swaps
+`content.js`.
 
 ```js
 await window.__scriptReady;
@@ -304,13 +332,16 @@ Expected:
 | `Grade posted: 47 / 50` in a stream item | stamped `good` |
 | `Attempt 1 / 3`, `Attempt: 1 / 3`, `Question 4 / 10`, `Page 2 / 10` | untouched |
 | `50% complete`, `Progress: 50%`, `due Fri 12/5` | untouched |
-| `47 / 50` outside every grade root | stamped; scanning is no longer gated on containers |
-| `47 / 50` in a bare table cell | stamped, no pill, `display` still `table-cell` |
+| `47 / 50`, `20%`, `Homework: 20%`, `Grade weight: 20%` outside a gradebook | untouched |
+| `Score: 42 / 50`, `Final grade: 95%` outside a gradebook | stamped |
+| Text labelled by, beside or inside a radio, checkbox or `role="option"`, even in a gradebook | untouched: colour on an answer is a hint |
+| Text in `contenteditable` or `role="textbox"`, even in a gradebook | untouched: it is the student's own writing |
+| `47 / 50` in a table cell in a gradebook | a wrapper pill inside, `display` still `table-cell` |
 | Every pill's text against its fill | at least 4.5:1 |
 
 The cell case matters because the pill sets `display: inline-flex`, which
-collapses a cell and breaks the row. Block hosts get the status attribute only
-and render as coloured bold text through rules already in the stylesheet.
+collapses a cell and breaks the row. Block hosts get a wrapper span that wears
+the pill, and nothing on the host itself.
 
 Pill contrast is measured through `contrast.js` rather than asserted against
 fixed colors. White text on the fills measured 1.4:1 on the lime and 1.7:1 on
@@ -512,6 +543,8 @@ token, so the two cannot drift apart.
 | Site panel, `static` / `other` | hidden |
 | Site panel contrast | title, detail, report link, button label at least 4.5:1; button edge vs panel at least 3:1 |
 | Whole popup | no emoji |
+| `?site=static&silent`, `?site=granted&silent`: `__checkReach()` | `failures: []`: a covered tab that does not answer the ping gets `RELOAD THIS TAB` and a warning about unsaved work, and is reloaded only by the click |
+| The same with `&loading`, or without `silent`, or off a covered site | `failures: []`: no offer, and an uncovered tab is never messaged |
 | Version tag | non-empty — proof `popup.js` survived load at all |
 | Out-of-scope note | shown under `?site=other` (or the old `?offscope`) only |
 | The toggle | enabled either way |
@@ -529,7 +562,7 @@ entirely.
 **The stub has to answer everything `popup.js` touches at load.** It reads
 `content_scripts[0].matches` out of the manifest, calls `chrome.tabs.query`
 with and without them (callback and promise forms), and calls
-`chrome.permissions.contains`. Any one missing throws and takes the whole
+`chrome.permissions.contains` and `chrome.tabs.sendMessage`. Any one missing throws and takes the whole
 popup script with it, leaving every assertion above measuring a blank page.
 That is what the version tag check is for: it is the cheapest possible canary
 for "the script ran".
@@ -703,6 +736,19 @@ Run it against an earlier implementation with `?impl=` to see the failures it
 was written for. Against the version before the container gate was dropped it
 reports zero stamped and zero pills. Against the version after that, the three
 split-value rows are the ones left unstamped.
+
+**After it is drawn.** `await __lifecycle()` returns `{ failures: [] }`. It
+builds its own markup in `#bench` and checks that a pill:
+- follows its text (70% → 98% → "Not graded" → 85%), on inline, block and
+  split hosts, and hands Blackboard back the text node it drew;
+- is drawn once per value, however often the page is rescanned;
+- never comes between a row and its cells or a list and its items;
+- is gone, markup identical to before, when dark mode goes off;
+- appears when the address becomes `/grades` after the page was drawn, and
+  survives the address changing away.
+
+Version 1.4.1 fails 18 of these. On a cell alone in its row, every value there
+got two nested pills.
 
 The split rows matter most. Reading whole elements with `textContent` was what
 made the published 1.1.1 handle them, and switching to a text-node walk for
@@ -938,6 +984,7 @@ it ships.
 | Curated host | derived ramp on `<html>`, primary button wears `rgb(111, 44, 62)` |
 | Unknown host | `DEFAULT_BASE` ramp inline on `<html>` (`--accent-primary: #4a5a8a`), primary button wears `rgb(74, 90, 138)`; its own `--bg-hover` `#2a3249` and `--text-link` `#97aae0`, which a real `<a>` wears as `rgb(151, 170, 224)` |
 | Curated host's link | `rgb(223, 147, 163)`: Iona's derived link, ΔE 0.010 from the shipped `#dd93aa` |
+| Frame whose own host is in no map, inside a page whose host is | the page's `#6f2c3e`: `blackboardcdn.com` content wears its school's accent |
 | `accent.js` absent entirely | `content.js` survives, gate still goes on, CSS defaults stand |
 
 `location` is non-configurable, so rather than mocking the hostname the fixture
@@ -950,6 +997,25 @@ so it silently tested the fallback path twice and passed. It reaches the module
 through the frame's own `eval` now. `content.js` sees it because content
 scripts share one lexical scope — which is exactly how the manifest loads the
 two files — but nothing outside that scope can.
+
+## fixture-print.html
+
+With background graphics on, 1.4.1 sent a black page to the printer.
+
+```js
+await __probe()   // { failures: [] }, with and without ?off
+```
+
+It dispatches `beforeprint` and `afterprint` and checks that the gate, the
+inline stream override and the pills are gone in between, including after the
+microtask in which the attribute guard would restore the gate, and back
+afterwards.
+
+Dispatched events prove the handlers, not Chrome. For that, print the page
+(⌘P, **Background graphics** on): the preview must be white, the embedded
+frame at the bottom included, and the page dark again once it is closed.
+Through Chrome's own PDF path, 99.0% of the page was dark before the change
+and 0.4%, the text, after it.
 
 ## fixture-overlay.html
 

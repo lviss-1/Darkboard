@@ -23,8 +23,8 @@ lives in `test/README.md` and in the rationale comments above each block of
 | `src/course-cards.css` | The cards' light-mode styles and the card-grid fix, ungated; dark colours live in section 37 |
 | `src/dark-mode.css` | The theme: palette tokens, then sections 1–38 (~2,470 lines, ~360 `!important`) |
 | `src/accent.js` | Pure OKLCH maths deriving the accent ramp from one institution colour. Also `require`d by Node |
-| `src/background.js` | Service worker: keeps the `darkboard-sites` registration in step with granted schools, relays toggles to every themed tab, paints the toolbar badge, seeds the default on install |
-| `src/popup.js`, `popup.html` | DARK MODE and COURSE GRADES toggles, per-tab site panel (enable / beta + remove / scope note), static rating link. Fonts in `src/fonts/` |
+| `src/background.js` | Service worker: keeps the `darkboard-sites` registration in step with granted schools, relays toggles to every themed tab, paints the toolbar badge; on a first install seeds the default and themes the tabs already open |
+| `src/popup.js`, `popup.html` | DARK MODE and COURSE GRADES toggles, per-tab site panel (enable / beta + remove / reload a tab out of reach / scope note), static rating link. Fonts in `src/fonts/` |
 | `.github/ISSUE_TEMPLATE/school-report.md` | The popup's "Report a problem" target for beta schools, with the diagnostic snippet. Not shipped |
 | `test/` | Browser fixtures, `accent.test.js` (Node), helpers `contrast.js` and `restyle.js`, and `README.md` (the reference) |
 | `test/grades/fixture-gradebook.html` | Shaped from real-page evidence (with `fixture-cards`, the only two). **The `/grades` directory name is load-bearing** |
@@ -58,10 +58,24 @@ preference changed while no tab of that origin was open; that costs one frame.
 → content listener updates `_darkEnabled`, the mirror, and the gate. The popup
 message never reaches content scripts directly; the relay is required.
 
+**Tabs out of reach.** An update cuts open tabs off from the extension: their
+old scripts keep running but hear nothing. The popup sends the active tab
+`DARKBOARD_PING` (frame 0; `content.js` answers) and, when a fully loaded
+covered tab is silent, offers `RELOAD THIS TAB`. Nothing ever reloads a tab by
+itself: only the student knows what is unsaved in it.
+
+**Printing.** `beforeprint` runs `stopEnhancements()` then drops the gate, and
+`afterprint` puts both back, in every frame. `_printing` tells the
+attribute-strip guard to stand down in between; without it the guard restores
+the gate before Chrome lays the page out.
+
 **Observers** (all in `content.js`):
 - attribute-strip guard on `<html>` — re-adds the gate if Blackboard removes it;
 - `streamObserver` (`childList`, `subtree`, `class`/`style` attributes) → `runStreamPass`;
-- `gradeObserver` (`childList`, `subtree`, `characterData`) → `scanGrades`.
+- `gradeObserver` (`childList`, `subtree`, `characterData`) → `runGradePass`.
+  The Navigation API's `currententrychange` also schedules a full pass when
+  the path changes, because the path decides what counts as a grade and Ultra
+  may change it after drawing the page.
 
 Both work observers debounce through `requestAnimationFrame` and only process
 the changed subtrees (`collectMutationRoots` → `resolveRoots`, which drops
@@ -79,23 +93,39 @@ inline `!important` styles and tag what they touched:
 | `restoreEventDots` | `data-darkboard-dot` | Recolours calendar `.event-dot` from the `border-left-color` of a non-dot `.course-color-N` carrier; falls back to `--text-main` |
 
 `runStreamPass` disconnects `streamObserver`, runs all three, reconnects.
-`stopEnhancements` disconnects everything and runs the three `revert*` functions.
+`stopEnhancements` disconnects everything and runs the three `revert*`
+functions, plus `revertGrades`.
 
 **Grade colorizer.** A `TreeWalker` over text nodes (linear; not an element
 walk). A string is a grade if it matches `FRACTION` or `PERCENTAGE` (optional
 short label only when it ends in `:` or `-`), is not in a heading, and hits
-none of `DATE_WORDS` / `COUNTER_WORDS` / `PROGRESS_WORDS`. A bare integer pair
-in calendar range (≤12 / ≤31) is a date **unless** `inGradebookContext` — the
-URL path contains `/grades` or an ancestor matches `GRADEBOOK_SELECTORS`
-(a hint, never a gate). Numeric fragments escalate up to 3 ancestors with ≤4
-children to catch `<span>7.5</span> / <span>10</span>`. Status thresholds:
-≥90 `good`, ≥80 `fair`, ≥70 `average`, else `poor`, stamped as
-`data-grade-status`. Inline hosts (`INLINE_HOSTS`) get `.darkboard-pill`
-directly; block hosts get a wrapper `span.darkboard-pill` and **no mark of
-their own**. `SKIP_HOSTS` (script, style, textarea…) are never touched.
+none of `DATE_WORDS` / `COUNTER_WORDS` / `PROGRESS_WORDS`.
+- **Where.** `inGradebookContext` (the URL path contains `/grades`, or an
+  ancestor matches `GRADEBOOK_SELECTORS`) accepts any such value. Everywhere
+  else it must name itself a grade (`GRADE_LABEL`: "Score:", "Grade
+  posted:"), because a syllabus weight, a date and a score are the same text.
+- **Never**, gradebook included: the choices of a question
+  (`isAnswerChoice`: a radio or checkbox around, labelling or beside the
+  text), or anything inside `CLAIMED` — editable content, `role="textbox"`,
+  course cards. Before 1.4.2 test answers were coloured by value and typing
+  `45/50` in an editor put our markup in the submission.
+- **Split values.** Numeric fragments escalate up to 3 ancestors with ≤4
+  children to catch `<span>7.5</span> / <span>10</span>`, stopping at
+  `STRUCTURE` (rows, tables, lists, `body`) and at anything already holding a
+  pill.
+- Status thresholds: ≥90 `good`, ≥80 `fair`, ≥70 `average`, else `poor`,
+  stamped as `data-grade-status`.
+- Inline hosts (`INLINE_HOSTS`) get `.darkboard-pill` directly
+  (`data-darkboard-pill="host"`); block hosts get a wrapper
+  `span.darkboard-pill` (`="wrap"`) and **no mark of their own**.
+- A pill is judged again only when its text changes (`pillText`), not when
+  the path does: a gradebook left mounted under another page keeps its pills.
+- `SKIP_HOSTS` (script, style, textarea…) are never touched.
 
-**Accent.** `DarkboardAccent.baseFor(location.hostname)` looks up
-`INSTITUTIONS` (only `online.iona.edu` → `#6f2c3e`); any other host, including
+**Accent.** `DarkboardAccent.baseFor()` looks up `INSTITUTIONS` (only
+`online.iona.edu` → `#6f2c3e`) under the frame's own host, then under the top
+page's (`location.ancestorOrigins`), so a `blackboardcdn.com` frame wears the
+accent of the school embedding it. Any other host, including
 `localhost` fixtures that load `accent.js`, gets `DEFAULT_BASE` (`#4a5a8a`, a
 neutral indigo, so other schools don't wear Iona maroon) → `derive()` returns eleven
 custom properties (`--accent-primary/hover/deep/edge`, `--text-on-accent`,
@@ -119,7 +149,9 @@ a `window` property.
 
 **Background worker.** `restoreBadge()` runs at top level, on startup and on
 install (MV3 workers die after ~30 s idle). `onInstalled` seeds
-`darkModeEnabled: true` only if unset.
+`darkModeEnabled: true` only if unset and, only when `reason === 'install'`,
+injects into the open tabs the manifest covers. Never on an update: the old
+scripts are still running there and two copies would fight over the page.
 
 **Other schools (beta).** `optional_host_permissions: ["https://*/*"]` plus
 the `scripting` permission; neither shows an install warning, so existing
@@ -161,11 +193,14 @@ schools; nothing is kept in storage.
     `[data-darkboard-card="grade"]`, on draws from cache and fetches the rest.
   - A `chrome.*` call that throws (context invalidated after an extension
     update) counts as off.
-  - **While off, no grade request is made at all**: no `users/me`, no
-    gradebook, and a grade never counts as `missing`. Otherwise every DOM
-    mutation would refetch for a badge nobody asked for.
+  - **While off, no grade request is made at all**, and a grade never counts
+    as `missing`. Otherwise every DOM mutation would refetch for a badge
+    nobody asked for.
+  - A badge is stamped with its grade and replaced when that changes, or
+    removed when the grade is withdrawn. A request that failed keeps it.
 - Data, same-origin with the student's session, the endpoints Ultra's own pages call:
-  - `GET /learn/api/public/v1/users/me` → the user id;
+  - `GET /learn/api/public/v1/users/me` → the user id, once per load that
+    shows cards, grades on or off: it decides whose cache this is;
   - `GET /learn/api/v1/calendars/todo/studentItems?since=now&until=+14d` →
     `overdueItems` / `dueTodayItems` / `futureDueItems`, each item with
     `column.courseId`. **A past `since` is a 400**; the server decides overdue;
@@ -192,8 +227,11 @@ schools; nothing is kept in storage.
     Blackboard's origin) and re-applied when Ultra re-renders the card.
   - Header `Due · <total in window>` plus `· N overdue` when anything is late;
     the list itself still caps at 3.
-  - A failed due fetch draws no section at all, rather than "Due · 0"
-    everywhere.
+  - A failed due fetch keeps the list it already had; with none, it draws no
+    section at all, rather than "Due · 0" everywhere.
+  - Coming back to `/ultra/course` (or loading it) refetches a list older than
+    `DUE_RECHECK_MS` (30 s), so work just handed in leaves it. The old list
+    stays drawn meanwhile, and known item links are carried over.
   - Each item links to its alternate link. The link is accepted only if it
     is same-origin and under `/ultra/`; anything else, a 4xx, or a missing
     `contentId` falls back to the course outline. A section is drawn only
@@ -217,9 +255,13 @@ schools; nothing is kept in storage.
     spare height falls at the bottom. That template reproduces the native rows
     exactly when unstretched.
   - Ultra's CSS is cross-origin, so its declared template is unknown.
-- Cache: `sessionStorage['darkboard.cards.v3']`. Entries carry `expires`:
+- Cache: `sessionStorage['darkboard.cards.v4']`. Entries carry `expires`:
   10 min for an answer (4xx included), 1 min for a transient failure, so a
   failed request is never retried on every DOM mutation.
+  - **It has an `owner`.** sessionStorage survives signing out, so until 1.4.2
+    the next student on a shared computer saw the last one's grades. A stored
+    cache stays `unclaimed`, and nothing is drawn from it, until `users/me`
+    answers with the same id. No answer means it is not used.
 - Steps aside on any card holding BetterCampus nodes
   (`bettercampus-card-grade` / `bettercampus-grade-anchor`), including ones
   decorated after ours, and never fetches for them.
@@ -294,7 +336,11 @@ exceeds (0,3,x); those ID selectors make that claim inaccurate.
   `stopEnhancements`. Revert by querying the marker, not by holding element
   references (the SPA detaches nodes).
 - **Observers disconnect around their own writes.** Style writes are exactly
-  what `streamObserver` watches; writing while connected loops.
+  what `streamObserver` watches, and wrapping a value is what `gradeObserver`
+  watches; writing while connected loops or nests.
+- **Never modify what a student is writing or choosing.** Editable content and
+  answer choices are off limits to every pass that changes the DOM.
+- **Never draw cached student data before knowing whose it is.**
 - **Scrims are decided by measurement and modality, never by name.** Names only
   *find* candidates. Uncertain cases fall toward painting less (a missed dim is
   cheap; a false dim blacks out the page). Deepest candidate first; an ancestor
@@ -334,14 +380,15 @@ Duplicated values — change every copy together:
   value and is not a copy of the token.
 - Message type `BB_DARK_MODE_TOGGLE` and storage key `darkModeEnabled`: popup,
   background, content, and the stubs in every fixture.
+- Message type `DARKBOARD_PING`: `popup.js`, `content.js`.
 - Surface tokens: CSS `:root`, `accent.js` `SURFACES`, `THEME_SURFACE_TOKENS`
   in `content.js`.
 - Storage key `showCardGrades` (`chrome.storage.local`, opt-in): `popup.js`,
   `course-cards.js`, and the `fixture-popup` / `fixture-cards` stubs.
-- Storage keys `darkboard.cards.v3` (sessionStorage) and
+- Storage keys `darkboard.cards.v4` (sessionStorage) and
   `darkboard.cards.dueOpen` (localStorage): `course-cards.js` and the
   `fixture-cards` setup that clears them.
-- Marker `data-darkboard-card`: `course-cards.js`, `CARD_MARK_SELECTOR` in
+- Marker `data-darkboard-card`: `course-cards.js`, `CLAIMED` in
   `content.js`, `course-cards.css`, section 37.
 
 ## Side-effect traps — check these in every plan
@@ -357,9 +404,9 @@ A border colour Blackboard draws | Section 3 never resets `border-color`, so Bla
 Section 18's `[class*="filter"]` | It boxes anything whose class contains "filter"; `h1.page-title.has-filter` is excluded via `:not(:where(…))`, which keeps its (0,1,1)
 A palette token | Every measured ratio in `test/README.md`, `accent.js` `SURFACES`, the `theme()` surface set in `content.js` (it skips surfaces the theme already painted)
 Progress-bar rules (end of section 28) | Never fill `> *` of a bar: with the role or class on a wrapper, that child is the track (the "all maroon" report). Fills are empty `div`/`span` leaves. Ultra's JSS classes are camelCase `makeStyles<name>-0-2-N`, so list `progressBar` beside `progress-bar` and never key on the `-0-2-N` suffix. Colours: fill `--accent-edge` on a `--bg-primary` track. That is the one ramp/ladder pairing `accent.js` guarantees at 3:1 for every school (`derive()` only returns ramps whose edge clears the canvas at 3.5:1); the 1.4.0 `--accent-primary` on `--bg-tertiary` was 1.40:1. `fixture-progress` `legibility.fillMeets3to1`
-Grade regexes or guards | Date/counter/progress words, heading exclusion, `/grades` path rule; both `fixture-grades.html` and `grades/fixture-gradebook.html`. The 90/80/70 thresholds (`statusForPercent`) also colour the course-card badge
+Grade regexes or guards | Date/counter/progress words, heading exclusion, `/grades` path rule, `GRADE_LABEL` off it, `isAnswerChoice`. Loosening any of them colours syllabus weights or test answers; tightening the path rule kills the feature on the real gradebook, as in September; both `fixture-grades.html` and `grades/fixture-gradebook.html`. The 90/80/70 thresholds (`statusForPercent`) also colour the course-card badge
 Anything that builds a URL on an Ultra page | Ultra's `<base href>` points at its CDN: a relative href opens an S3 error. Build with `new URL(path, location.origin)`. `fixture-cards` inserts a CDN `<base>` and checks `linksSameOrigin`
-`course-cards.js` endpoints, selectors or cache | Requests per load (`fixture-cards` cold = 2 + 2×cards + shown due items, warm = 0); a failure must still make the entry fresh, or every mutation refetches; BetterCampus step-aside; the card is click-to-invoke, so our links stop propagation. The card's details area is a CSS grid with a flexible title row: anything added must place itself (`grid-column: 1 / -1`), and anything that changes a card's height stretches its whole row (`fixture-cards` `__openDue`, `gap` must stay 0)
+`course-cards.js` endpoints, selectors or cache | Requests per load (`fixture-cards` cold = 2 + shown due items, plus 2×cards with grades on; warm = 1, the identity check); a failure must still make the entry fresh, or every mutation refetches; BetterCampus step-aside; the card is click-to-invoke, so our links stop propagation. The card's details area is a CSS grid with a flexible title row: anything added must place itself (`grid-column: 1 / -1`), and anything that changes a card's height stretches its whole row (`fixture-cards` `__openDue`, `gap` must stay 0)
 How `content.js` finds anything in the DOM | Blackboard's real DOM differs from every fixture except the gradebook and cards ones. Ask for a live-page diagnostic first
 A new inline-style pass | Add it inside `runStreamPass`'s disconnect window, give it a marker, add its revert to `stopEnhancements`, make it idempotent (mark + priority check)
 Observer config or debounce | Hidden tabs pause rAF; `MAX_ROOTS` widening; `characterData` is how Angular text rewrites are seen
@@ -384,14 +431,15 @@ Anything shipped | `src/` and `popup.html` land in the next store zip; behaviour
 | `fixture-fouc` | Gate before first paint, the mirror (`__scenario`) |
 | `fixture-stream` | Stream row killer on/off (`__fireToggle`, `?off`) |
 | `fixture-scrim`, `fixture-overlay` | Scrim modality, closed backdrops (`__setReducedTransparency`) |
-| `fixture-grades`, `grades/fixture-gradebook` | What counts as a grade; split values; block vs inline hosts |
+| `fixture-grades`, `grades/fixture-gradebook` | What counts as a grade, and what never may (answers, editors, syllabus weights): `await __check()`; split values, block vs inline hosts, and pills updating, not nesting and coming off: `await __lifecycle()` |
+| `fixture-print` | The theme off for paper and back after, frames included (`await __probe()`, `?off`) |
 | `fixture-calendar` | Event dots, today fill, hover flood (`__calibrate`, `__checkHover`) |
 | `fixture-surfaces`, `fixture-panel` | Surface ladder tiers; ID-level panel header |
 | `fixture-buttons`, `fixture-hover`, `fixture-focus` | Button shapes (incl. Ultra's `bb-svg-icon` star and MUI link-buttons); which elements hover; focus/selection/motion/scrollbar |
 | `fixture-semantics`, `fixture-overrides` | Status colours; inline catchers, striping, MUI label, section 38's light-border recolouring (`__borders`), the unboxed `has-filter` page title |
 | `fixture-progress` | Progress-bar track vs fill vs started stripes across plausible shapes, and fill-vs-track contrast ≥3:1 (`legibility`); the real learning-module bar was never observed |
-| `fixture-cards` | Course-card badge, collapsible Due section and the card-row layout, and the instructor name sitting on the card in dark mode (`instructorOffCard` empty), from live-shaped markup and API stubs (`?grades` to start with the badge on, `?dark`, `?warm`, `?keepOpen`, `?cardsCss=`, `?css=`; `__grades(bool)`, `__openDue`, `__layout`, `__rerender`, `__lateBetterCampus`, `__clickBadge`) |
-| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|candidate\|other`, `__clickSiteAction()`, `__clickGradesToggle()`); scan cost (`__run`) |
+| `fixture-cards` | Course-card badge, collapsible Due section and the card-row layout, and the instructor name sitting on the card in dark mode (`instructorOffCard` empty), from live-shaped markup and API stubs (`?grades` to start with the badge on, `?dark`, `?warm`, `?keepOpen`, `?cardsCss=`, `?css=`; `__grades(bool)`, `__openDue`, `__layout`, `__rerender`, `__lateBetterCampus`, `__clickBadge`; data changing under an open page: `__freshness`; one tab, two students: `?grades` then `?grades&warm&user=2` and `__handover`) |
+| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|candidate\|other`, `__clickSiteAction()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach); scan cost (`__run`) |
 
 - **Before/after comparisons:** `git show HEAD:src/content.js > test/.tmp-old-content.js`
   then `?impl=.tmp-old-content.js` (fouc, perf, gradebook); or

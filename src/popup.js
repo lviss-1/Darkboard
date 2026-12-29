@@ -73,11 +73,11 @@ const BLACKBOARD_PATH = /^\/(ultra|webapps)(\/|$)/;
 
 const sitePatternFor = (url) => `https://${url.hostname}/*`;
 
-async function activeTabUrl() {
+async function activeTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || !tab.url) return null;
   try {
-    return new URL(tab.url);
+    return { id: tab.id, loading: tab.status !== 'complete', url: new URL(tab.url) };
   } catch (e) {
     return null;
   }
@@ -92,11 +92,12 @@ async function coveredByManifest() {
 }
 
 async function resolveSite() {
-  const url = await activeTabUrl();
-  if (!url) return { kind: 'other' };
-  if (await coveredByManifest()) return { kind: 'static', url };
+  const tab = await activeTab();
+  if (!tab) return { kind: 'other' };
+  const { url } = tab;
+  if (await coveredByManifest()) return { kind: 'static', url, tab };
   if (url.protocol !== 'https:') return { kind: 'other' };
-  if (await chrome.permissions.contains({ origins: [sitePatternFor(url)] })) return { kind: 'granted', url };
+  if (await chrome.permissions.contains({ origins: [sitePatternFor(url)] })) return { kind: 'granted', url, tab };
   if (BLACKBOARD_PATH.test(url.pathname)) return { kind: 'candidate', url };
   return { kind: 'other' };
 }
@@ -155,6 +156,33 @@ function renderSite(site, notice) {
   }
 }
 
+// A page keeps the scripts it loaded with. After an update those can no longer
+// hear this extension, so the switch above would move and the page would not.
+// A tab that is still loading is silent only because it is early.
+async function isOutOfReach(site) {
+  if (!site.tab || site.tab.loading) return false;
+  try {
+    await chrome.tabs.sendMessage(site.tab.id, { type: 'DARKBOARD_PING' }, { frameId: 0 });
+    return false;
+  } catch (e) {
+    return true;
+  }
+}
+
+function offerReload(site) {
+  showPanel({
+    title: 'Reload this tab to use DarkBoard',
+    detail: 'It was open before DarkBoard was installed or updated. Save anything unfinished first.',
+    action: {
+      label: 'RELOAD THIS TAB',
+      run: () => {
+        chrome.tabs.reload(site.tab.id);
+        renderSite(site);
+      },
+    },
+  });
+}
+
 // permissions.request has to run inside the click, which is why this is not
 // routed through the service worker. Chrome may close the popup while its
 // prompt is open, and the rest of this function never runs; that is fine,
@@ -199,7 +227,10 @@ async function removeSite(site) {
 
 // No answer must not look like a warning: the note and panel stay hidden as
 // they are in the markup.
-resolveSite().then(renderSite).catch(() => {});
+resolveSite().then(async (site) => {
+  renderSite(site);
+  if (await isOutOfReach(site)) offerReload(site);
+}).catch(() => {});
 
 // Course-card grades are opt-in: on only when the stored value is exactly
 // true. course-cards.js follows chrome.storage.onChanged in every Blackboard

@@ -11,9 +11,9 @@
  *     overdue work, so a closed section still says whether to look.
  *
  * Everything comes from the endpoints Ultra's own pages already call, made
- * same-origin with the student's session: one for every course's due items,
- * one per shown due item for its link, and, only while grades are switched
- * on, one for the user id and two per visible course for the grade. Results
+ * same-origin with the student's session: one for who is signed in, one for
+ * every course's due items, one per shown due item for its link, and, only
+ * while grades are switched on, two per visible course for the grade. Results
  * live for ten minutes in this tab's sessionStorage on Blackboard's own
  * origin, which already holds the same data, and never leave the browser.
  *
@@ -46,13 +46,17 @@
   // never touched the popup, including everyone upgrading from 1.4.0, has it
   // off.
   const GRADES_KEY = 'showCardGrades';
-  const CACHE_KEY = 'darkboard.cards.v3';
+  const CACHE_KEY = 'darkboard.cards.v4';
   const OPEN_KEY = 'darkboard.cards.dueOpen';
   const CACHE_TTL_MS = 10 * 60 * 1000;
   // A network error or timeout is retried sooner than a real answer expires,
   // but not on the next mutation: Ultra mutates the DOM constantly, and an
   // entry that never became fresh would refetch on every one of them.
   const RETRY_MS = 60 * 1000;
+  // Coming back to the list is usually coming back from having handed
+  // something in, so the due list is asked for again unless it is this new.
+  const DUE_RECHECK_MS = 30 * 1000;
+  const LIST_PATH = /^\/ultra\/course\/?$/;
   const DUE_WINDOW_DAYS = 14;
   const DUE_WINDOW_MS = DUE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
   const DUE_LIMIT = 3;
@@ -66,7 +70,11 @@
   let refreshing = null;
   let refreshQueued = false;
   let rafPending = false;
-  let cache = readCache();
+  let lastPath = location.pathname;
+  let cache = emptyCache();
+  // What an earlier load left in this tab, until refresh() has learned who is
+  // signed in now. Nothing is drawn from it before then.
+  let unclaimed = storedCache();
   const reported = new Set();
 
   // ─── Storage ────────────────────────────────────────────────────────────
@@ -90,14 +98,28 @@
 
   // Entries carry their own expiry, so a course that scrolls into a new term
   // later is fetched without throwing away the ones already known.
-  function readCache() {
+  function emptyCache() {
+    return { owner: null, due: null, grades: {} };
+  }
+
+  function storedCache() {
     const parsed = readJson(sessionStorage, CACHE_KEY);
-    if (parsed && typeof parsed === 'object' && parsed.grades) return parsed;
-    return { userId: null, due: null, grades: {} };
+    return parsed && parsed.owner && parsed.grades ? parsed : null;
   }
 
   function writeCache() {
-    writeJson(sessionStorage, CACHE_KEY, cache);
+    if (cache.owner) writeJson(sessionStorage, CACHE_KEY, cache);
+  }
+
+  // sessionStorage belongs to the tab and survives signing out, so on a shared
+  // computer it can hold the previous student's grades. It is used only for
+  // the student it was written for.
+  function claimCache(userId) {
+    const stored = unclaimed;
+    unclaimed = null;
+    if (!userId || userId !== stored.owner) return;
+    cache = stored;
+    expireDue();
   }
 
   function fresh(entry) {
@@ -185,14 +207,16 @@
     }
   }
 
-  async function loadUserId() {
-    if (cache.userId) return cache.userId;
+  async function identify() {
+    if (cache.owner) return cache.owner;
     const { body } = await fetchJson('/learn/api/public/v1/users/me');
-    if (body && typeof body.id === 'string') {
-      cache.userId = body.id;
-      writeCache();
-    }
-    return cache.userId;
+    if (body && typeof body.id === 'string') cache.owner = body.id;
+    return cache.owner;
+  }
+
+  // The old list stays drawn until the new one arrives.
+  function expireDue() {
+    if (cache.due && Date.now() - cache.due.fetchedAt > DUE_RECHECK_MS) cache.due.expires = 0;
   }
 
   // The endpoint rejects a `since` in the past with a 400; it works out which
@@ -209,9 +233,12 @@
         `&until=${encodeURIComponent(until.toISOString())}`
     );
 
-    // A failed fetch must not read as "nothing due" on every card.
+    // A failed fetch must not read as "nothing due" on every card, nor take
+    // down a list that was right a moment ago.
     if (!result.body) {
-      cache.due = { expires: expiry(result), failed: true, byCourse: {} };
+      cache.due = cache.due && !cache.due.failed
+        ? { ...cache.due, expires: expiry(result) }
+        : { expires: expiry(result), failed: true, byCourse: {} };
       writeCache();
       return;
     }
@@ -232,6 +259,7 @@
     add(result.body.dueTodayItems, 'today');
     add(result.body.futureDueItems, 'upcoming');
 
+    const links = knownLinks();
     const rank = { overdue: 0, today: 1, upcoming: 2 };
     const summarised = {};
     for (const [courseId, list] of Object.entries(byCourse)) {
@@ -239,12 +267,24 @@
       summarised[courseId] = {
         total: list.length,
         overdue: list.filter((item) => item.state === 'overdue').length,
-        items: list.slice(0, DUE_LIMIT),
+        items: list.slice(0, DUE_LIMIT).map((item) => ({ ...item, url: links.get(item.contentId) })),
       };
     }
 
     cache.due = { expires: expiry(result), fetchedAt: Date.now(), byCourse: summarised };
     writeCache();
+  }
+
+  // An item's link does not change, so refetching the list only costs a lookup
+  // for the items that are new to it.
+  function knownLinks() {
+    const links = new Map();
+    for (const { items } of Object.values(cache.due ? cache.due.byCourse : {})) {
+      for (const { contentId, url, retry } of items) {
+        if (contentId && url && !retry) links.set(contentId, url);
+      }
+    }
+    return links;
   }
 
   function linksFresh(entry) {
@@ -329,9 +369,16 @@
     }
 
     // A miss is cached too, so a course that refuses (403) is not asked again
-    // on every re-render of the list.
+    // on every re-render of the list. A request that merely failed says
+    // nothing about the grade, so the last known one stands.
+    if (result.transient) grade = knownGrade(courseId);
     cache.grades[courseId] = { expires: expiry(result), grade };
     writeCache();
+  }
+
+  function knownGrade(courseId) {
+    const entry = cache.grades[courseId];
+    return entry ? entry.grade : null;
   }
 
   // Without a user id there is nothing to ask for, but the courses still have
@@ -339,7 +386,7 @@
   function deferGrades(courseIds) {
     const expires = Date.now() + RETRY_MS;
     for (const id of courseIds) {
-      if (!fresh(cache.grades[id])) cache.grades[id] = { expires, grade: null };
+      if (!fresh(cache.grades[id])) cache.grades[id] = { expires, grade: knownGrade(id) };
     }
     writeCache();
   }
@@ -374,10 +421,13 @@
     });
   }
 
+  const badgeStamp = (grade) => `${grade.text}|${grade.percent}`;
+
   function buildBadge(courseId, grade) {
     const badge = document.createElement('a');
     badge.className = 'darkboard-card-grade darkboard-pill';
     badge.setAttribute(MARK, 'grade');
+    badge.dataset.stamp = badgeStamp(grade);
     if (grade.status) badge.dataset.gradeStatus = grade.status;
     badge.href = ultraUrl(`/ultra/courses/${courseId}/grades`);
     badge.textContent = grade.text;
@@ -466,9 +516,29 @@
     for (const el of root.querySelectorAll(`[${MARK}]`)) el.remove();
   }
 
+  function drawGrade(article, details, courseId, grade) {
+    const existing = article.querySelector(`[${MARK}="grade"]`);
+    if (!grade) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing && existing.dataset.stamp === badgeStamp(grade)) return;
+    if (existing) existing.remove();
+
+    const badge = buildBadge(courseId, grade);
+    const banner = article.querySelector('.course-banner');
+    // List view has no banner; the badge then leads the details instead.
+    if (banner) {
+      banner.prepend(badge);
+    } else {
+      badge.classList.add('darkboard-card-grade--inline');
+      details.prepend(badge);
+    }
+  }
+
   // Synchronous and idempotent: draws whatever the cache already knows onto
-  // cards that lack it, replaces a Due section drawn from older data, and
-  // reports whether any card is still missing data.
+  // cards that lack it, replaces a badge or Due section drawn from older data,
+  // and reports whether any card is still missing data.
   function render() {
     let missing = false;
 
@@ -486,17 +556,7 @@
       if (showGrades && !fresh(gradeEntry)) missing = true;
       if (!fresh(cache.due)) missing = true;
 
-      if (gradeEntry && gradeEntry.grade && !article.querySelector(`[${MARK}="grade"]`)) {
-        const badge = buildBadge(courseId, gradeEntry.grade);
-        const banner = article.querySelector('.course-banner');
-        // List view has no banner; the badge then leads the details instead.
-        if (banner) {
-          banner.prepend(badge);
-        } else {
-          badge.classList.add('darkboard-card-grade--inline');
-          details.prepend(badge);
-        }
-      }
+      drawGrade(article, details, courseId, gradeEntry ? gradeEntry.grade : null);
 
       // A section is drawn only once its links are known, so a link never
       // points somewhere it will later stop pointing. The stamp covers both
@@ -535,13 +595,16 @@
     }
 
     refreshing = (async () => {
-      const courseIds = [...new Set(ownCards().map(courseIdOf))];
+      const signedIn = identify();
+      if (unclaimed) {
+        claimCache(await signedIn);
+        if (!renderQuietly()) return;
+      }
 
-      // The user id exists only for the gradebook, so with grades off neither
-      // is asked for.
+      const courseIds = [...new Set(ownCards().map(courseIdOf))];
       const tasks = [() => loadDue()];
       if (showGrades) {
-        const userId = await loadUserId();
+        const userId = await signedIn;
         if (userId) {
           for (const id of courseIds) {
             if (!fresh(cache.grades[id])) tasks.push(() => loadGrade(id, userId));
@@ -554,6 +617,10 @@
       // Links need the due items, so they resolve in a second wave.
       await runLimited(courseIds.map((id) => () => resolveLinks(id)));
       renderQuietly();
+      // The due list does not wait to hear who is signed in, so it can land
+      // before the cache has an owner to be stored under.
+      await signedIn;
+      writeCache();
     })();
 
     try {
@@ -568,18 +635,28 @@
     }
   }
 
-  function onMutations() {
+  function noticeReturn() {
+    if (location.pathname === lastPath) return;
+    lastPath = location.pathname;
+    if (LIST_PATH.test(lastPath)) expireDue();
+  }
+
+  function scheduleRender() {
     if (rafPending) return;
     rafPending = true;
     requestAnimationFrame(() => {
       rafPending = false;
+      noticeReturn();
       if (renderQuietly()) refresh();
     });
   }
 
   function start() {
     if (observer || !document.body) return;
-    observer = new MutationObserver(onMutations);
+    observer = new MutationObserver(scheduleRender);
+    // Ultra navigates without a load, and the list can still be mounted under
+    // the course being left, so coming back to it may mutate nothing.
+    if (window.navigation) window.navigation.addEventListener('currententrychange', scheduleRender);
     if (renderQuietly()) refresh();
   }
 

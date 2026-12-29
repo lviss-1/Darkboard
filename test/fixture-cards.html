@@ -11,7 +11,12 @@
      ?cardsCss= swaps course-cards.css, for before/after comparisons.
      ?grades    starts with the popup's COURSE GRADES switch on (it is off by
                 default, as for every student who never touched it).
-     ?css=      swaps dark-mode.css the same way (only with ?dark). -->
+     ?css=      swaps dark-mode.css the same way (only with ?dark).
+     ?js=       swaps course-cards.js the same way.
+     ?user=2    signs in a second student, whose overall grade in the first
+                course is 71. With ?warm, that is one tab handed from one
+                student to the next.
+     ?whoami=503  makes the identity request fail. -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -25,7 +30,7 @@
   <script>
     const params = new URLSearchParams(location.search);
     window.__dark = params.has('dark');
-    if (!params.has('warm')) sessionStorage.removeItem('darkboard.cards.v3');
+    if (!params.has('warm')) sessionStorage.removeItem('darkboard.cards.v4');
     if (!params.has('keepOpen')) localStorage.removeItem('darkboard.cards.dueOpen');
     // content.js paints the gate from this mirror before storage answers.
     localStorage.setItem('darkboard.enabled', window.__dark ? 'on' : 'off');
@@ -57,6 +62,34 @@
         return 0;
       };
     })();
+
+    // A clock the freshness checks can move, for Date.now() and new Date()
+    // alike: the to-do endpoint is given the second and checked with the first.
+    (function () {
+      const RealDate = Date;
+      let skew = 0;
+      window.Date = class extends RealDate {
+        constructor(...args) {
+          if (args.length) super(...args);
+          else super(RealDate.now() + skew);
+        }
+        static now() { return RealDate.now() + skew; }
+      };
+      window.__advance = (ms) => { skew += ms; };
+    })();
+
+    // Every grade ever put on screen, however briefly.
+    window.__badgesSeen = [];
+    new MutationObserver((records) => {
+      for (const { addedNodes } of records) {
+        for (const node of addedNodes) {
+          if (node.nodeType !== 1) continue;
+          const badge = node.matches('[data-darkboard-card="grade"]') ? node
+            : node.querySelector('[data-darkboard-card="grade"]');
+          if (badge) window.__badgesSeen.push(badge.textContent);
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
 
     // ─── chrome.* ──────────────────────────────────────────────────────────
     // content.js reads darkModeEnabled; course-cards.js reads showCardGrades
@@ -142,6 +175,17 @@
         _107_1: [{ columnId: '_overall', displayGrade: { score: 77 } }],
       };
 
+      const student = params.get('user') === '2' ? '_901_1' : '_900_1';
+      const setOverall = (score) => {
+        const row = GRADES._101_1.find((r) => r.columnId === '_overall');
+        row.displayGrade = score === null ? undefined : { score, isOverride: false };
+      };
+      if (student === '_901_1') setOverall(71);
+
+      // What the freshness checks change under the page.
+      const down = new Set();
+      window.__api = { TODO, setOverall, down };
+
       const json = (body, status = 200) =>
         new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -155,7 +199,11 @@
         window.__requests.push(url.pathname + url.search);
         await new Promise((r) => setTimeout(r, 5));
 
-        if (url.pathname === '/learn/api/public/v1/users/me') return json({ id: '_900_1' });
+        for (const part of down) if (url.pathname.includes(part)) return json({ status: 503 }, 503);
+        if (url.pathname === '/learn/api/public/v1/users/me') {
+          const status = Number(params.get('whoami') || 200);
+          return status === 200 ? json({ id: student }) : json({ status }, status);
+        }
         if (url.pathname === '/learn/api/v1/calendars/todo/studentItems') {
           if (Date.parse(url.searchParams.get('since')) < Date.now() - 60e3) return json({ status: 400 }, 400);
           return json(TODO);
@@ -274,7 +322,7 @@
         // resolves there: the S3 "NoSuchKey" page in the report. The base goes
         // in after everything relative has loaded, and course-cards.js itself
         // is loaded by absolute URL.
-        const cards = new URL('../src/course-cards.js', location.href).href;
+        const cards = new URL(params.get('js') || '../src/course-cards.js', location.href).href;
         const base = document.createElement('base');
         base.href = '//cdn.invalid/ultra/uiv4001/';
         document.head.prepend(base);
@@ -455,6 +503,105 @@
       card(id).querySelector('.course-banner').prepend(anchor);
       await __settle();
       return cardState(id);
+    };
+
+    const MINUTE = 60e3;
+    // Ultra mutates the page constantly; one stray node stands in for that.
+    const poke = async () => { document.body.appendChild(document.createElement('i')); await __settle(); };
+    const badgeText = (id = '_101_1') => (card(id).querySelector('[data-darkboard-card="grade"]') || {}).textContent ?? null;
+    const dueHeader = (id = '_101_1') => (card(id).querySelector('[data-darkboard-card="due"] summary') || {}).textContent ?? null;
+    const requestsTo = (part) => window.__requests.filter((p) => p.includes(part)).length;
+
+    // Data that changes while the page stays open. Needs ?grades.
+    window.__freshness = async function () {
+      await __settle();
+      const failures = [];
+      const check = (what, got, want) => {
+        if (got !== want) failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const { TODO, setOverall, down } = window.__api;
+
+      check('grade at first', badgeText(), '98.05%');
+      setOverall(71);
+      __advance(11 * MINUTE);
+      await poke();
+      check('grade after it changed', badgeText(), '71.00%');
+      check('its colour', (card('_101_1').querySelector('[data-darkboard-card="grade"]') || { dataset: {} }).dataset.gradeStatus, 'average');
+      check('badges on the card', card('_101_1').querySelectorAll('[data-darkboard-card="grade"]').length, 1);
+
+      down.add('/gradebook/');
+      __advance(11 * MINUTE);
+      await poke();
+      check('grade while the gradebook is unreachable', badgeText(), '71.00%');
+      down.clear();
+
+      setOverall(null);
+      __advance(11 * MINUTE);
+      await poke();
+      check('grade once the instructor withdraws it', badgeText(), null);
+
+      // Handing something in: into the course, submit, back to the list. No
+      // reload anywhere, which is how Ultra navigates.
+      const here = location.href;
+      const visit = async (path) => { history.pushState(null, '', new URL(path, location.origin)); await __settle(); };
+      await visit('/ultra/course');
+      check('due before submitting', dueHeader(), 'Due · 4 · 1 overdue');
+      await visit('/ultra/courses/_101_1/outline');
+      TODO.overdueItems = [];
+      __advance(MINUTE);
+      const contentBefore = requestsTo('/contents/');
+      await visit('/ultra/course');
+      check('due after submitting', dueHeader(), 'Due · 3');
+      // Exam 3 moves up into the three shown; the other two are known.
+      check('links looked up again', requestsTo('/contents/') - contentBefore, 1);
+
+      // A quick look at a course and back asks for nothing.
+      const before = requestsTo('studentItems');
+      await visit('/ultra/courses/_101_1/outline');
+      await visit('/ultra/course');
+      check('to-do requests for a quick visit', requestsTo('studentItems') - before, 0);
+
+      // The to-do list failing must neither empty the cards nor be retried on
+      // every mutation.
+      down.add('studentItems');
+      await visit('/ultra/courses/_101_1/outline');
+      __advance(MINUTE);
+      const beforeFailure = requestsTo('studentItems');
+      await visit('/ultra/course');
+      check('due while the to-do list is unreachable', dueHeader(), 'Due · 3');
+      await __rerender();
+      check('the same on a re-rendered card', dueHeader(), 'Due · 3');
+      for (let i = 0; i < 3; i++) await poke();
+      check('to-do requests while it is unreachable', requestsTo('studentItems') - beforeFailure, 1);
+      down.clear();
+
+      history.pushState(null, '', here);
+      return { failures };
+    };
+
+    // Run on ?grades&warm&user=2 straight after ?grades in the same tab: the
+    // second student must never see the first one's grade, not for a frame.
+    window.__handover = async function () {
+      await __settle();
+      const failures = [];
+      if (__badgesSeen.includes('98.05%')) failures.push("the previous student's grade was drawn");
+      if (badgeText() !== '71.00%') failures.push(`own grade: ${badgeText()}, expected 71.00%`);
+      const stored = JSON.parse(sessionStorage.getItem('darkboard.cards.v4'));
+      if (!stored || stored.owner !== '_901_1') failures.push(`cache owner: ${stored && stored.owner}, expected _901_1`);
+      return { failures };
+    };
+
+    // Run on ?grades&warm&whoami=503 straight after ?grades: with nobody to
+    // attribute the cache to, no grade may come from it.
+    window.__unidentified = async function () {
+      await __settle();
+      const failures = [];
+      if (__badgesSeen.length) failures.push('drew a cached grade: ' + __badgesSeen);
+      if (dueHeader() !== 'Due · 4 · 1 overdue') failures.push(`due: ${dueHeader()}, expected the live list`);
+      const asked = requestsTo('users/me');
+      for (let i = 0; i < 3; i++) await poke();
+      if (requestsTo('users/me') !== asked) failures.push('asked who is signed in on every mutation');
+      return { failures };
     };
 
     window.__clickBadge = async function (id = '_101_1') {

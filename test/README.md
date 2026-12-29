@@ -16,6 +16,7 @@ swept far harder than a fixture allows:
 
 ```bash
 node test/accent.test.js
+node test/sites.test.mjs
 ```
 
 
@@ -540,6 +541,8 @@ token, so the two cannot drift apart.
 | Scope pills | `online.iona.edu` and `Embedded frames` (static); the school's host and `Beta` (granted); none otherwise |
 | Site panel, `?site=candidate` | shown, `ENABLE ON THIS SCHOOL`; `__clickSiteAction()` requests exactly `https://learn.example.edu/*` and switches to the beta panel |
 | Site panel, `?site=granted` | shown, `REMOVE THIS SCHOOL` and the report link; `__clickSiteAction()` removes exactly that origin and says to reload |
+| Site panel, `?site=hosted` (a blackboard.com school, on through the wildcard) | shown, `TURN OFF FOR BLACKBOARD.COM`; `__clickSiteAction()` removes the wildcard and the school's own origin together, since either alone would leave it on |
+| `?site=company` (docs.blackboard.com, under the same wildcard) | treated as `other`: no panel, the scope note |
 | Site panel, `static` / `other` | hidden |
 | Site panel contrast | title, detail, report link, button label at least 4.5:1; button edge vs panel at least 3:1 |
 | Whole popup | no emoji |
@@ -552,6 +555,8 @@ token, so the two cannot drift apart.
 | Status text | carries `aria-live="polite"` |
 | COURSE GRADES row (`grades`) | unchecked with nothing stored (opt-in); its label names `gradesToggle`; subtitle on one line; title 16.24:1, subtitle 5.19:1; `__clickGradesToggle()` writes exactly `{ showCardGrades: true }` |
 | Rating prompt | shown, a static href to `chromewebstore.google.com/detail/<slug>/ogkjalalkednannikfgjhcnmgcepkeip` |
+| `__clickDarkToggle()` | writes exactly `{ darkModeEnabled: … }`; the stub has no `runtime.sendMessage`, so announcing the change as well would throw |
+| Rating prompt under `?store=edge` | `microsoftedge.microsoft.com/addons/detail/<runtime id>`; `?store=chrome` and an unpacked build keep the Chrome listing |
 | Rating prompt under `?noid` | unchanged — still shown, still pointing at the published listing |
 | Rating prompt colour | at least 4.5:1 |
 
@@ -567,8 +572,9 @@ popup script with it, leaving every assertion above measuring a blank page.
 That is what the version tag check is for: it is the cheapest possible canary
 for "the script ran".
 
-`?site=static|granted|candidate|other` picks the active tab: an Iona page, a
-school the user enabled, another school's Blackboard not yet enabled, or
+`?site=static|granted|hosted|company|candidate|other` picks the active tab: an
+Iona page, a school the user enabled, a blackboard.com school, that company's
+own docs, another school's Blackboard not yet enabled, or
 `example.com`. The URL-filtered `tabs.query` matches only under `static`, which
 is how Chrome answers for a tab off the manifest's patterns.
 `?noid` drops `chrome.runtime.id` from the stub, which is what an
@@ -901,7 +907,9 @@ nothing while still passing.
 | Mirror says `off` | no gate at any point — no dark flash for someone who turned it off |
 | Mirror `on`, storage says `off` | optimistic gate, then corrected, mirror rewritten `off` |
 | `localStorage` throws | gate up anyway, nothing escapes — a throw here would kill `content.js` at `document_start` and take the theme with it |
-| Toggle message | mirror tracks the new value both ways |
+| Toggle | mirror tracks the new value both ways |
+| A storage change that is not about dark mode, or not in `local` | ignored |
+| The preference cleared | back on, the default |
 
 `?impl=` points at an alternative content script, the same convention
 `fixture-perf.html` uses:
@@ -933,6 +941,40 @@ which it is rewritten and every load thereafter is clean.
 this origin, so without clearing it a previous `?off` run would decide the
 opening frame of the next default run and the fixture would report whatever it
 was last asked to do.
+
+## sites.test.mjs
+
+```bash
+node test/sites.test.mjs
+```
+
+Which granted origins `src/sites.js` lets DarkBoard theme: one school, every
+blackboard.com school, neither lookalike domains nor the company's own sites,
+never an origin the manifest already injects, and never "all sites", which
+chrome://extensions lets a user grant.
+
+## What only the installed extension proves
+
+Fixtures stub `chrome.*`, so none of them can show that Chrome does what the
+stub says. For 1.5.0 these were checked by loading the extension into headless
+Chrome with every https host mapped to a local page, and need redoing whenever
+`background.js`, the permissions or the welcome page change:
+
+- `getPermissionWarningsByManifest` adds nothing to the released manifest's
+  warnings;
+- a click on the toolbar button, not `popup.html` opened as a page, still
+  recognises a school DarkBoard has no access to. That is `activeTab`; with
+  neither it nor `tabs` the popup reports "not Blackboard";
+- writing `darkModeEnabled` from any extension page changes every open tab,
+  the embedded frames and the badge;
+- a first install themes the open Iona tab, keeps the text typed in it, and
+  opens one welcome page; an update does neither;
+- granting the wildcard themes an open school tab in place, leaves one that was
+  already on alone (a second copy throws "already been declared"), and leaves
+  docs.blackboard.com light.
+
+Chrome's permission prompt itself cannot be clicked that way. Press the button
+by hand before a release.
 
 ## accent.test.js
 
@@ -1018,6 +1060,25 @@ Dispatched events prove the handlers, not Chrome. For that, print the page
 frame at the bottom included, and the page dark again once it is closed.
 Through Chrome's own PDF path, 99.0% of the page was dark before the change
 and 0.4%, the text, after it.
+
+## fixture-welcome.html
+
+The page a first install opens, re-rendered through `srcdoc` like the popup.
+
+```js
+await __probe()   // { failures: [] }
+```
+
+| Load | Expected |
+|---|---|
+| default | The button asks Chrome for exactly `https://*.blackboard.com/*`; the address bar goes from white to dark, the button goes away and focus moves to the status |
+| `?refuse`, `?throw` | Nothing changes, the text says so, and the button can be pressed again |
+| `?held` | Already on: no button, and Chrome is asked for nothing |
+| `?width=340` | No sideways scroll |
+
+Every run also checks that all text is at least 4.5:1 and 14px, before and
+after the button. Contrast is read once the bar has finished darkening: halfway
+through it belongs to neither state.
 
 ## fixture-overlay.html
 

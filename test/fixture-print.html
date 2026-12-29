@@ -28,7 +28,7 @@
     });
 
     window.chrome = {
-      storage: { local: { get(_k, cb) { setTimeout(() => cb({ darkModeEnabled: !params.has('off') }), 0); }, set() {} } },
+      storage: { local: { get(_k, cb) { setTimeout(() => cb({ darkModeEnabled: !params.has('off') }), 0); }, set() {} }, onChanged: { addListener() {} } },
       runtime: { onMessage: { addListener() {} } },
     };
   </script>

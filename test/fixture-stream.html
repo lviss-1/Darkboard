@@ -101,16 +101,13 @@
             },
             set() {},
           },
+          onChanged: { addListener(fn) { listeners.push(fn); } },
         },
-        runtime: {
-          onMessage: {
-            addListener(fn) { listeners.push(fn); },
-          },
-        },
+        runtime: { onMessage: { addListener() {} } },
       };
 
       window.__fireToggle = function (enabled) {
-        listeners.forEach(fn => fn({ type: 'BB_DARK_MODE_TOGGLE', enabled }));
+        listeners.forEach(fn => fn({ darkModeEnabled: { newValue: enabled } }, 'local'));
       };
 
       window.__probe = function () {

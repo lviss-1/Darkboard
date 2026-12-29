@@ -3,6 +3,8 @@
  *
  */
 
+import { HOSTED_PATTERN, isCompanyHost, isHostedSchool, patternFor } from './sites.js';
+
 const toggle    = document.getElementById('darkToggle');
 const card      = document.getElementById('mainCard');
 const statusEl  = document.getElementById('statusText');
@@ -11,14 +13,18 @@ const scopeNote = document.getElementById('scopeNote');
 
 versionEl.textContent = `v${chrome.runtime.getManifest().version}`;
 
-// The rating prompt is a plain static link in popup.html now. It used to be
-// built here from chrome.runtime.id, on the reasoning that a pasted id is one
-// more thing to get wrong — which was true, and still sent people nowhere.
-// chrome.runtime.id is the published id only when the extension was installed
-// FROM the store; an unpacked build gets a locally generated one, so the link
-// pointed at a listing that does not exist on every development install. The
-// store slug cannot be read at runtime at any rate, so there is nothing left
-// for script to contribute.
+// The rating prompt is a plain static link to the Chrome listing in popup.html.
+// It used to be built here from chrome.runtime.id, which is the published id
+// only when the extension was installed FROM a store; an unpacked build gets a
+// locally generated one, so every development install linked to a listing that
+// does not exist.
+//
+// The same package goes to Edge Add-ons, where the listing is another one. An
+// update_url of Edge's own is proof of a store install, so there the runtime id
+// is safe to use, and Edge opens a listing by id without a slug.
+if (chrome.runtime.getManifest().update_url?.startsWith('https://edge.microsoft.com/')) {
+  document.getElementById('rateLink').href = `https://microsoftedge.microsoft.com/addons/detail/${chrome.runtime.id}`;
+}
 
 function updateUI(enabled) {
   toggle.checked = enabled;
@@ -43,14 +49,17 @@ chrome.storage.local.get('darkModeEnabled', (result) => {
 // nothing visible would happen, which reads as a broken extension rather
 // than one that is scoped.
 //
-// The switch stays enabled regardless. The preference is global and the
-// service worker broadcasts it to every Blackboard tab, so flipping it from
-// an unrelated tab is a real action with a real effect — it just is not one
-// you can see from here. What was missing is the sentence saying so.
+// The switch stays enabled regardless. The preference is global and every
+// Blackboard tab follows it, so flipping it from an unrelated tab is a real
+// action with a real effect — it just is not one you can see from here. What
+// was missing is the sentence saying so.
 //
 // Four answers:
 //   static     — the manifest covers it (Iona).
-//   granted    — another school the user enabled; shown as beta.
+//   granted    — another school the user enabled; shown as beta. `origins` is
+//                what has to go to undo that: a blackboard.com school may be
+//                on through its own grant, through the one for all of them, or
+//                both, and removing only one would leave it on.
 //   candidate  — looks like Blackboard and is not covered; offer to enable.
 //   other      — anything else; the scope note.
 //
@@ -70,8 +79,6 @@ const scopeInfo  = document.getElementById('scopeInfo');
 // login page. A false positive costs one button the user ignores; Chrome's
 // own prompt still names the site before anything is granted.
 const BLACKBOARD_PATH = /^\/(ultra|webapps)(\/|$)/;
-
-const sitePatternFor = (url) => `https://${url.hostname}/*`;
 
 async function activeTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -96,8 +103,12 @@ async function resolveSite() {
   if (!tab) return { kind: 'other' };
   const { url } = tab;
   if (await coveredByManifest()) return { kind: 'static', url, tab };
-  if (url.protocol !== 'https:') return { kind: 'other' };
-  if (await chrome.permissions.contains({ origins: [sitePatternFor(url)] })) return { kind: 'granted', url, tab };
+  if (url.protocol !== 'https:' || isCompanyHost(url.hostname)) return { kind: 'other' };
+  const own = patternFor(url.hostname);
+  if (isHostedSchool(url.hostname) && await chrome.permissions.contains({ origins: [HOSTED_PATTERN] })) {
+    return { kind: 'granted', url, tab, hosted: true, origins: [HOSTED_PATTERN, own] };
+  }
+  if (await chrome.permissions.contains({ origins: [own] })) return { kind: 'granted', url, tab, origins: [own] };
   if (BLACKBOARD_PATH.test(url.pathname)) return { kind: 'candidate', url };
   return { kind: 'other' };
 }
@@ -141,7 +152,11 @@ function renderSite(site, notice) {
     showPanel({
       title: 'Your school is in beta',
       detail: notice || 'DarkBoard is built and tested on Iona’s Blackboard. If a page here is hard to read, report it.',
-      action: { label: 'REMOVE THIS SCHOOL', secondary: true, run: () => removeSite(site) },
+      action: {
+        label: site.hosted ? 'TURN OFF FOR BLACKBOARD.COM' : 'REMOVE THIS SCHOOL',
+        secondary: true,
+        run: () => removeSite(site),
+      },
       report: true,
     });
     return;
@@ -190,15 +205,16 @@ function offerReload(site) {
 // registering and injecting itself.
 async function enableSite(site) {
   siteAction.disabled = true;
+  const origins = [patternFor(site.url.hostname)];
   let granted = false;
   try {
-    granted = await chrome.permissions.request({ origins: [sitePatternFor(site.url)] });
+    granted = await chrome.permissions.request({ origins });
   } catch (e) {
     granted = false;
   }
 
   if (granted) {
-    renderSite({ kind: 'granted', url: site.url }, 'Turned on in this tab. Something hard to read? Report it.');
+    renderSite({ kind: 'granted', url: site.url, origins }, 'Turned on in this tab. Something hard to read? Report it.');
   } else {
     renderSite(site, 'Chrome didn’t allow access, so nothing changed.');
   }
@@ -208,7 +224,7 @@ async function removeSite(site) {
   siteAction.disabled = true;
   let removed = false;
   try {
-    removed = await chrome.permissions.remove({ origins: [sitePatternFor(site.url)] });
+    removed = await chrome.permissions.remove({ origins: site.origins });
   } catch (e) {
     removed = false;
   }
@@ -220,7 +236,7 @@ async function removeSite(site) {
 
   setPills([]);
   showPanel({
-    title: `Removed ${site.url.hostname}`,
+    title: site.hosted ? 'Turned off for blackboard.com' : `Removed ${site.url.hostname}`,
     detail: 'Reload this tab to switch DarkBoard off here.',
   });
 }
@@ -246,20 +262,12 @@ gradesToggle.addEventListener('change', () => {
   chrome.storage.local.set({ [GRADES_KEY]: gradesToggle.checked });
 });
 
+// Writing the preference is the whole job here too: content.js follows it in
+// every tab, and the worker repaints the toolbar badge from it.
 toggle.addEventListener('change', () => {
   const enabled = toggle.checked;
 
   chrome.storage.local.set({ darkModeEnabled: enabled });
 
   updateUI(enabled);
-
-  chrome.runtime.sendMessage({
-    type: 'BB_DARK_MODE_TOGGLE',
-    enabled,
-  }).catch(() => {
-    // Rejects only when nothing is listening. MV3 wakes the service worker to
-    // deliver a message, so this is not a cold-start race. Storage is already
-    // written above and content.js reads it on load, so the preference survives
-    // even when the broadcast finds no receiver.
-  });
 });

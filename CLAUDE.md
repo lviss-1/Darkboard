@@ -2,7 +2,7 @@
 
 A Manifest V3 Chrome extension that themes Blackboard Ultra dark at
 `https://online.iona.edu/*` and `https://*.blackboardcdn.com/*` (static), plus
-any other school the user enables from the popup (beta, opt-in per site; see
+any other school the user enables from the popup or the welcome page (beta; see
 **Other schools**). Chrome only.
 No build step, no npm, no bundler: plain files, loaded unpacked from the repo
 root. Published on the Chrome Web Store as id `ogkjalalkednannikfgjhcnmgcepkeip`;
@@ -23,10 +23,12 @@ lives in `test/README.md` and in the rationale comments above each block of
 | `src/course-cards.css` | The cards' light-mode styles and the card-grid fix, ungated; dark colours live in section 37 |
 | `src/dark-mode.css` | The theme: palette tokens, then sections 1–38 (~2,470 lines, ~360 `!important`) |
 | `src/accent.js` | Pure OKLCH maths deriving the accent ramp from one institution colour. Also `require`d by Node |
-| `src/background.js` | Service worker: keeps the `darkboard-sites` registration in step with granted schools, relays toggles to every themed tab, paints the toolbar badge; on a first install seeds the default and themes the tabs already open |
-| `src/popup.js`, `popup.html` | DARK MODE and COURSE GRADES toggles, per-tab site panel (enable / beta + remove / reload a tab out of reach / scope note), static rating link. Fonts in `src/fonts/` |
+| `src/background.js` | Service worker: keeps the `darkboard-sites` registration in step with granted schools, paints the toolbar badge; on a first install seeds the default, themes the tabs already open and opens the welcome page |
+| `src/sites.js` | ES module, pure: which granted origins to theme. Shared by the worker, the popup and the welcome page |
+| `src/welcome.js`, `welcome.html` | The page a first install opens: one button for every `*.blackboard.com` school, directions for the rest |
+| `src/popup.js`, `popup.html` | DARK MODE and COURSE GRADES toggles, per-tab site panel (enable / beta + remove / reload a tab out of reach / scope note), rating link (Chrome listing, or Edge's when Edge installed it). Fonts in `src/fonts/` |
 | `.github/ISSUE_TEMPLATE/school-report.md` | The popup's "Report a problem" target for beta schools, with the diagnostic snippet. Not shipped |
-| `test/` | Browser fixtures, `accent.test.js` (Node), helpers `contrast.js` and `restyle.js`, and `README.md` (the reference) |
+| `test/` | Browser fixtures, `accent.test.js` and `sites.test.mjs` (Node), helpers `contrast.js` and `restyle.js`, and `README.md` (the reference) |
 | `test/grades/fixture-gradebook.html` | Shaped from real-page evidence (with `fixture-cards`, the only two). **The `/grades` directory name is load-bearing** |
 | `promo/*.html` | Store promo tiles rendered as pages, fonts base64-inlined, exported to JPEG/PNG in the browser |
 | `icons/` | 16/48/128 PNGs |
@@ -51,12 +53,13 @@ Only `content.js` can write the mirror — the popup runs on the extension origi
 and cannot reach Blackboard's `localStorage`. The mirror is stale only when the
 preference changed while no tab of that origin was open; that costs one frame.
 
-**Toggle flow.** Popup `change` → `chrome.storage.local.set` +
-`runtime.sendMessage({ type: 'BB_DARK_MODE_TOGGLE', enabled })` → background
-`tabs.query({ url: siteMatches() })` (manifest matches ∪ granted schools) →
-`tabs.sendMessage` to each tab (all frames)
-→ content listener updates `_darkEnabled`, the mirror, and the gate. The popup
-message never reaches content scripts directly; the relay is required.
+**Toggle flow.** `chrome.storage.local.darkModeEnabled` is the only path. Write
+it from anywhere; every frame of every themed tab hears
+`chrome.storage.onChanged` and runs `applyPreference()` (the flag, the mirror,
+the gate, the enhancements), and the worker repaints the badge from the same
+event. There is no toggle message. Until 1.5.0 the popup also announced each
+change through a relay in the worker, so nothing but the popup could change
+the theme of an open tab. Do not add a second path: it applies changes twice.
 
 **Tabs out of reach.** An update cuts open tabs off from the extension: their
 old scripts keep running but hear nothing. The popup sends the active tab
@@ -151,28 +154,45 @@ a `window` property.
 **Background worker.** `restoreBadge()` runs at top level, on startup and on
 install (MV3 workers die after ~30 s idle). `onInstalled` seeds
 `darkModeEnabled: true` only if unset and, only when `reason === 'install'`,
-injects into the open tabs the manifest covers. Never on an update: the old
-scripts are still running there and two copies would fight over the page.
+injects into the open tabs the manifest covers and opens `welcome.html`. Never
+on an update: the old scripts are still running there and two copies would
+fight over the page, and nobody updating needs a welcome.
 
 **Other schools (beta).** `optional_host_permissions: ["https://*/*"]` plus
 the `scripting` permission; neither shows an install warning, so existing
 users are not re-prompted. Granted origins are the **only** record of enabled
 schools; nothing is kept in storage.
+- **Two kinds of grant.** `https://<host>/*` for one school, from the popup; or
+  `HOSTED_PATTERN` (`https://*.blackboard.com/*`) for every school there, from
+  the welcome page. Luis chose the button over putting the wildcard in the
+  manifest, which would have disabled the extension for existing users until
+  they accepted it. It is the only wildcard `sitePatternsFrom` accepts:
+  chrome://extensions lets a user grant every site there is, and that is not
+  a request to theme the web.
+- **`COMPANY_HOSTS`** (docs, support, www…) sit under the wildcard and are not
+  schools: excluded from the registration and from injection, and the popup
+  calls them "not Blackboard".
+- **`activeTab`, not `tabs`.** It gives the popup the address of the tab it was
+  opened on, without the "Read your browsing history" warning. The worker's
+  `tabs.query({ url })` runs on host permissions.
 - Popup (`resolveSite`) classifies the active tab: `static` (manifest covers
   it) → pills only; `granted` (`permissions.contains`) → beta panel, remove
   button, report link; `candidate` (https and path `/ultra…` or `/webapps…`)
   → `ENABLE ON THIS SCHOOL`, which calls `permissions.request` for
-  `https://<host>/*` inside the click; `other` → the scope note.
+  `https://<host>/*` inside the click; `other` → the scope note. A school on
+  through the wildcard gets `TURN OFF FOR BLACKBOARD.COM`, which removes the
+  wildcard **and** its own grant: either one alone would leave it on.
 - Worker: `syncSiteScripts()` (serialised; top level and every
   `permissions.onAdded/onRemoved`) rebuilds one registration, id
-  `darkboard-sites`, from granted `https://<host>/*` origins. Its js/css/runAt/
+  `darkboard-sites`, from what `sitePatternsFrom` keeps. Its js/css/runAt/
   allFrames are read from the manifest's `content_scripts[0]`, so a school gets
   exactly what Iona gets, at `document_start`. Origins the manifest already
   covers (host-matched, so `x.blackboardcdn.com` counts) are filtered out,
   because `content.js` throws on a second evaluation.
 - `onAdded` also injects the CSS and scripts into tabs of that school that are
   already open, instead of reloading them, so unsaved work in another tab
-  survives. Removing a school does not un-theme open tabs; the popup says to
+  survives. It pings each tab first (`hasDarkBoard`) and skips one that
+  answers, because a school enabled by hand is also under the wildcard. Removing a school does not un-theme open tabs; the popup says to
   reload.
 - Chrome may close the popup during the permission prompt. That's why the
   worker, not the popup, does the registering and injecting.
@@ -376,12 +396,15 @@ Duplicated values — change every copy together:
   `background.js` and `popup.js` read the manifest at runtime; granted
   schools live only in Chrome's permissions.
 - Iona maroon `#6f2c3e`: CSS `:root`, `accent.js` `INSTITUTIONS`,
-  `background.js` badge (×2), `popup.html` `--c-accent`. The
+  `background.js` badge, `popup.html` and `welcome.html` `--c-accent`. The
   `[style*="#6f2c3e"]` selector in section 27 *matches* Blackboard's inline
   value and is not a copy of the token.
-- Message type `BB_DARK_MODE_TOGGLE` and storage key `darkModeEnabled`: popup,
-  background, content, and the stubs in every fixture.
-- Message type `DARKBOARD_PING`: `popup.js`, `content.js`.
+- Storage key `darkModeEnabled`: popup, background, content
+  (`PREFERENCE_KEY`), and the stubs in every fixture.
+- Message type `DARKBOARD_PING`: `popup.js`, `background.js`, `content.js`.
+- `HOSTED_PATTERN` and `COMPANY_HOSTS` live only in `src/sites.js`; the
+  `fixture-popup` / `fixture-welcome` stubs spell the pattern out.
+- The popup's colours: `popup.html` and `welcome.html` `:root`.
 - Surface tokens: CSS `:root`, `accent.js` `SURFACES`, `THEME_SURFACE_TOKENS`
   in `content.js`.
 - Storage key `showCardGrades` (`chrome.storage.local`, opt-in): `popup.js`,
@@ -412,15 +435,17 @@ How `content.js` finds anything in the DOM | Blackboard's real DOM differs from 
 A new inline-style pass | Add it inside `runStreamPass`'s disconnect window, give it a marker, add its revert to `stopEnhancements`, make it idempotent (mark + priority check)
 Observer config or debounce | Hidden tabs pause rAF; `MAX_ROOTS` widening; `characterData` is how Angular text rewrites are seen
 Host patterns, message type, storage key | Every copy listed above, the popup scope note, fixture stubs
-Anything that injects `content.js` (registration, `executeScript`) | It throws on a second evaluation: never inject where the manifest or `darkboard-sites` already has. `coveredByManifest` in `background.js` is the guard
+`permissions`, `host_permissions` or `content_scripts.matches` | **A new install warning disables the extension for every existing user until they accept it.** Compare `chrome.management.getPermissionWarningsByManifest` for the released manifest and the new one, run from any extension page: nothing may be added. Dropping one is one-way for the same reason; `tabs` must not come back
+Anything that injects `content.js` (registration, `executeScript`) | It throws on a second evaluation: never inject where the manifest or `darkboard-sites` already has. `sitePatternsFrom` (registration) and `hasDarkBoard` (open tabs) are the guards
 `popup.js` top level | The fixture stub must answer everything it calls at load, or the whole script dies and the fixture measures a blank page
-Anything shipped | `src/` and `popup.html` land in the next store zip; behaviour changes want a version bump at release
+Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next store zip; behaviour changes want a version bump at release
 
 ## Testing and verification
 
 - **Node:** `node test/accent.test.js` — must end `PASS — no failures`.
   Sweeps 14 real brand colours and 1,080 synthetic ones, checks Iona has not
   drifted (OKLab ΔE), and checks `SURFACES` against the CSS.
+  `node test/sites.test.mjs` — the same ending; which origins are themed.
 - **Fixtures:** serve the repo root with `python3 -m http.server 8899`, open
   `http://localhost:8899/test/<fixture>.html`, and call the `window.__*`
   helpers from DevTools or via claude-in-chrome `javascript_tool`. Most expose
@@ -433,6 +458,7 @@ Anything shipped | `src/` and `popup.html` land in the next store zip; behaviour
 | `fixture-stream` | Stream row killer on/off (`__fireToggle`, `?off`) |
 | `fixture-scrim`, `fixture-overlay` | Scrim modality, closed backdrops (`__setReducedTransparency`) |
 | `fixture-grades`, `grades/fixture-gradebook` | What counts as a grade, and what never may (answers, editors, syllabus weights): `await __check()`; split values, block vs inline hosts, and pills updating, not nesting and coming off: `await __lifecycle()` |
+| `fixture-welcome` | The first-install page: what the button asks Chrome for, on / refused / failed, contrast, type size, phone width (`await __probe()`, `?held`, `?refuse`, `?throw`, `?width=`) |
 | `fixture-print` | The theme off for paper and back after, frames included (`await __probe()`, `?off`) |
 | `fixture-calendar` | Event dots, today fill, hover flood (`__calibrate`, `__checkHover`) |
 | `fixture-surfaces`, `fixture-panel` | Surface ladder tiers; ID-level panel header |
@@ -440,7 +466,7 @@ Anything shipped | `src/` and `popup.html` land in the next store zip; behaviour
 | `fixture-semantics`, `fixture-overrides` | Status colours; inline catchers, striping, MUI label, section 38's light-border recolouring (`__borders`), the unboxed `has-filter` page title |
 | `fixture-progress` | Progress-bar track vs fill vs started stripes across plausible shapes, and fill-vs-track contrast ≥3:1 (`legibility`); the real learning-module bar was never observed |
 | `fixture-cards` | Course-card badge, collapsible Due section and the card-row layout, and the instructor name sitting on the card in dark mode (`instructorOffCard` empty), from live-shaped markup and API stubs (`?grades` to start with the badge on, `?dark`, `?warm`, `?keepOpen`, `?cardsCss=`, `?css=`; `__grades(bool)`, `__openDue`, `__layout`, `__rerender`, `__lateBetterCampus`, `__clickBadge`; data changing under an open page: `__freshness`; one tab, two students: `?grades` then `?grades&warm&user=2` and `__handover`) |
-| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|candidate\|other`, `__clickSiteAction()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach); scan cost (`__run`) |
+| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|hosted\|company\|candidate\|other`, `?store=chrome\|edge`, `__clickSiteAction()`, `__clickDarkToggle()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach); scan cost (`__run`) |
 
 - **Before/after comparisons:** `git show HEAD:src/content.js > test/.tmp-old-content.js`
   then `?impl=.tmp-old-content.js` (fouc, perf, gradebook); or
@@ -492,7 +518,7 @@ is. Ask when a decision is the user's to make.
   the…", "Make the…", "Give the calendar back…"); the body explains the cause
   and what was measured.
 - **Release:** bump `manifest.json` `version` (the README no longer carries a
-  version badge), then zip `manifest.json popup.html icons/ src/` into
+  version badge), then zip `manifest.json popup.html welcome.html icons/ src/` into
   `darkboard-<version>.zip` (gitignored — never commit it).
 - Promo tiles: nothing real (course or student names) goes on them.
 

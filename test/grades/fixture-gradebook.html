@@ -89,11 +89,11 @@
     (function () {
       const listeners = [];
       window.chrome = {
-        storage: { local: { get(_k, cb) { setTimeout(() => cb({ darkModeEnabled: true }), 0); }, set() {} } },
-        runtime: { onMessage: { addListener(fn) { listeners.push(fn); } } },
+        storage: { local: { get(_k, cb) { setTimeout(() => cb({ darkModeEnabled: true }), 0); }, set() {} }, onChanged: { addListener(fn) { listeners.push(fn); } } },
+        runtime: { onMessage: { addListener() {} } },
       };
       window.__fireToggle = (enabled) => {
-        for (const fn of listeners) fn({ type: 'BB_DARK_MODE_TOGGLE', enabled }, {}, () => {});
+        for (const fn of listeners) fn({ darkModeEnabled: { newValue: enabled } }, 'local');
       };
     })();
 

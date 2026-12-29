@@ -252,6 +252,11 @@
       color-scheme: dark;
     }
 
+    /* The longest name on each side decides how they share the row. */
+    #whenSelect { flex-grow: 1.2; }
+
+    select.field { padding: 0 2px; font-size: 11px; }
+
     /* The icon takes the room AM and PM need; the field opens on a click. */
     .field::-webkit-calendar-picker-indicator { display: none; }
 
@@ -573,6 +578,11 @@
         <option value="always">Always</option>
         <option value="hours">Set hours</option>
         <option value="system">Like computer</option>
+      </select>
+      <select class="field" id="themeSelect" aria-label="Theme">
+        <option value="standard">Standard</option>
+        <option value="black">True black</option>
+        <option value="soft">Softer</option>
       </select>
     </div>
     <div class="when-row" id="hoursRow" hidden>

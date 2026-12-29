@@ -121,7 +121,12 @@ for (const stored of [NIGHT, lightAtNight, { ...NIGHT, pausedSites: [B, A] }, { 
 }
 check('it does not tell one school about another', toMirror({ ...NIGHT, pausedSites: [B, A] }, A).includes(B), false);
 
-check('what to read', settings.KEYS, ['darkModeEnabled', 'pausedSites', 'darkSchedule', 'darkOverride', 'systemDark']);
+check('theme', [settings.themeOf({}), settings.themeOf(null), settings.themeOf({ theme: 'black' }), settings.themeOf({ theme: 'soft' }), settings.themeOf({ theme: 'neon' })], ['standard', 'standard', 'black', 'soft', 'standard']);
+check('a theme survives in the mirror', settings.themeOf(fromMirror(toMirror({ theme: 'soft' }, A))), 'soft');
+for (const stored of [{ theme: 'soft' }, { theme: 'black', darkModeEnabled: false }, { theme: 'black', pausedSites: [A] }]) {
+  check(`and so does the answer, ${JSON.stringify(stored)}`, isDark(fromMirror(toMirror(stored, A)), A), isDark(stored, A));
+}
+check('what to read', settings.KEYS, ['darkModeEnabled', 'pausedSites', 'darkSchedule', 'darkOverride', 'systemDark', 'theme']);
 check('what concerns it', [settings.touches({ pausedSites: {} }), settings.touches({ darkSchedule: {} }), settings.touches({ showCardGrades: {} })], [true, true, false]);
 
 console.log(failures.length ? failures.join('\n') + `\nFAIL — ${failures.length}` : 'PASS — no failures');

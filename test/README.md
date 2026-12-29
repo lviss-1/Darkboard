@@ -55,6 +55,7 @@ Expected:
 | Loaded on | `gated: true`, rows marked, `computedBg` dark |
 | Toggled off | `gated: false`, `marked: 0`, `inlineBg: ""`, `computedBg` back to `rgb(255, 255, 255)` |
 | Toggled on again | Override re-applied, observer still catches newly injected rows |
+| `await __checkThemes()` | `failures: []`: the page and the row it repaints inline take each theme's canvas while open, and a stripped theme attribute comes back |
 | Loaded with `?off` | Nothing ever marked, no observer activity |
 
 ## fixture-semantics.html
@@ -583,10 +584,13 @@ The title check matters beyond looks. A gradient clipped to text needs a
 transparent fill, so if the gradient ever fails to paint the title disappears
 entirely.
 
-**When it is on.** `await __checkWhen()` returns `{ failures: [] }` for `?when=always|hours|system` with `?hour=`,
-`?computer=dark` and `?held`: the switch, the words under it, what a press
-or a choice writes, and the list still ending above 600px with the hours
-showing.
+**When, and which theme.** Each returns `{ failures: [] }`:
+- `await __checkWhen()` for `?when=always|hours|system` with `?hour=`,
+  `?computer=dark` and `?held`: the switch, the words under it, what a press
+  or a choice writes, and the list still ending above 600px with the hours
+  showing;
+- `await __checkTheme()` for any `?theme=`: an unknown one reads as Standard, and
+  no name is cut short in its menu.
 
 **Pause and shortcut.** `await __checkQuick()` returns `{ failures: [] }` for any
 `?site=`, with `?paused`, `?darkOff` and `?noShortcut`. Pause shows only on a
@@ -797,6 +801,8 @@ split-value rows are the ones left unstamped.
 builds its own markup in `#bench` and checks that a pill:
 - follows its text (70% → 98% → "Not graded" → 85%), on inline, block and
   split hosts, and hands Blackboard back the text node it drew;
+- wears one ink, the pieces of a split score included: until 1.6.0 those kept
+  the page's pale text, 1.2:1 on the lime fill;
 - is drawn once per value, however often the page is rescanned;
 - never comes between a row and its cells or a list and its items;
 - never wraps a box that also holds a field or an iframe, which would blur the
@@ -1071,12 +1077,14 @@ For the due list (1.6.0), the local page also signs students in with a
 - the count survives the worker being stopped, and no title or date is in
   either storage area.
 
-For the schedule (1.6.0), with the computer's theme
+For the schedule and themes (1.6.0), with the computer's theme
 emulated on the page:
 
 - pages follow it and so do the frames in them, which cannot ask; a switch by
   hand holds until it changes;
-- no permission is added: `getPermissionWarningsByManifest` is unchanged.
+- no permission is added: `getPermissionWarningsByManifest` is unchanged;
+- after a theme is chosen the next page is never dark in another one, watched
+  from before its first frame.
 
 For pause and the shortcut (1.6.0): pausing a school turns its open tabs and the
 files embedded in them light and leaves another school dark, and the shortcut
@@ -1101,12 +1109,12 @@ readable ships.
 | Section | What it covers |
 |---|---|
 | Real institution colours | 14 actual university brand colours |
-| Hue / saturation / lightness sweep | 1,080 colours — 874 derive, 206 correctly rejected |
+| Hue / saturation / lightness sweep | 1,080 colours on each of the three themes — 874 derive, 206 correctly rejected, the same ones every time |
 | Rejections | `#262626`, black, white, mid grey, malformed input, `null` |
 | Iona must not move | derived ramp vs the shipped one, in OKLab ΔE, including `--bg-hover` (0.029), `--text-link` (0.010) and `--text-link-hover` (0.008) |
-| Per-school hover and links (1.4.1) | every derived ramp's link and link hover clear 4.5:1 on every surface, with the ramp's own hover in place of Iona's; its hover sits at Iona's OKLab lightness ±0.01, so the ladder keeps its tier |
+| Per-school hover and links (1.4.1) | every derived ramp's link and link hover clear 4.5:1 on every surface, with the ramp's own hover in place of Iona's; its hover sits at the theme's OKLab lightness ±0.01, so the ladder keeps its tier |
 | Source resolution | the curated map, including prototype-chain leaks; `DEFAULT_BASE` derives a full ramp and sits ≥ ΔE 0.15 from Iona maroon |
-| Surfaces agree with the CSS | the ring is only trustworthy if this list is the real ladder |
+| Themes agree with the CSS | each ladder equals its CSS block with every step at least 2.2 L*; text, muted text and links at least 4.5:1 on every surface, the state colours up to inputs; edges and hover clear of what they sit on |
 
 ### Three bugs this caught that a fixture would not have
 

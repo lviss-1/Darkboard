@@ -15,6 +15,7 @@
  */
 
 const ATTR = 'data-bb-dark';
+const THEME_ATTR = 'data-bb-theme';
 
 // ─── The preference mirror ────────────────────────────────────────────────
 // The stylesheet is injected by the manifest at document_start, so it is
@@ -71,6 +72,9 @@ const PILL_MARK = 'data-darkboard-pill';
 // runs, so it is never wrong for longer than one storage round-trip and never
 // merely assumed to be false.
 let _darkEnabled = false;
+
+// The palette resolved by theme(), dropped when the theme changes.
+let _theme = null;
 
 let streamObserver = null;
 let gradeObserver = null;
@@ -139,7 +143,7 @@ function applyAccent() {
     ?? DarkboardAccent.DEFAULT_BASE;
   if (!base) return;
 
-  const ramp = DarkboardAccent.derive(base);
+  const ramp = DarkboardAccent.derive(base, DarkboardAccent.THEMES[_themeName]);
   if (!ramp) return;
 
   const root = document.documentElement;
@@ -150,7 +154,26 @@ function applyAccent() {
   }
 }
 
-applyAccent();
+// ─── The theme ────────────────────────────────────────────────────────────
+// Which palette the stylesheet uses, named on <html> beside the gate, and the
+// accent measured against that palette's surfaces.
+let _themeName = 'standard';
+
+function setThemeAttribute() {
+  const root = document.documentElement;
+  if (!root) return;
+  if (_themeName === 'standard') root.removeAttribute(THEME_ATTR);
+  else root.setAttribute(THEME_ATTR, _themeName);
+}
+
+function showTheme(name) {
+  _themeName = name;
+  setThemeAttribute();
+  applyAccent();
+  // The surfaces read from the last palette are what enforceStreamDark paints
+  // with and skips.
+  _theme = null;
+}
 
 // ─── Step 1: Apply the gate synchronously, before anything paints ─────────
 // This is the whole of the zero-flash guarantee. Everything below it is
@@ -169,6 +192,7 @@ function withLiveSystem(stored) {
 }
 
 let _stored = withLiveSystem(DarkboardSettings.fromMirror(readMirror()));
+showTheme(DarkboardSettings.themeOf(_stored));
 _darkEnabled = DarkboardSettings.isDark(_stored, SITE);
 setDarkMode(_darkEnabled);
 
@@ -211,6 +235,13 @@ function follow(stored) {
     }
   }
   writeMirror(DarkboardSettings.toMirror(_stored, SITE));
+  const theme = DarkboardSettings.themeOf(_stored);
+  if (theme !== _themeName) {
+    // What the last theme wrote inline is its own canvas colour, which the new
+    // one would take for a dark row and leave.
+    stopEnhancements();
+    showTheme(theme);
+  }
   applyPreference(DarkboardSettings.isDark(_stored, SITE));
   lookAgainLater();
 }
@@ -264,14 +295,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // observer firing and the callback completing.
 function watchForAttributeStrip() {
   const observer = new MutationObserver(() => {
-    if (_darkEnabled && !_printing && !document.documentElement.hasAttribute(ATTR)) {
-      setDarkMode(true);
-    }
+    const root = document.documentElement;
+    if (_darkEnabled && !_printing && !root.hasAttribute(ATTR)) setDarkMode(true);
+    if ((root.getAttribute(THEME_ATTR) ?? 'standard') !== _themeName) setThemeAttribute();
   });
 
   observer.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: [ATTR],
+    attributeFilter: [ATTR, THEME_ATTR],
   });
 }
 
@@ -356,7 +387,6 @@ const CANVAS_FALLBACK = '#0a0a0c';
 // computed style as "rgb(10, 10, 12)". Both spellings are resolved through a
 // throwaway element so the comparisons below stay correct without hardcoding a
 // second spelling of anything.
-let _theme = null;
 function theme() {
   if (_theme === null) {
     const probe = document.createElement('div');

@@ -25,7 +25,7 @@ There's also a grade colorizer that turns grades green, yellow or red. CSS can't
 
 One switch in the popup covers every Blackboard tab, and Alt+Shift+D does the same without opening it. You can also pause dark mode on one site and leave the rest dark.
 
-It doesn't have to be on all day either. Set the hours you want, or have it match your computer. Switch it by hand in between and it stays that way until the next change.
+It doesn't have to be on all day either. Set the hours you want, or have it match your computer. Switch it by hand in between and it stays that way until the next change. There are three themes: the standard one, true black for OLED screens, and a softer dark grey.
 
 ## Course cards
 

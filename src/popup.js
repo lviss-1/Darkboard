@@ -33,6 +33,7 @@ if (chrome.runtime.getManifest().update_url?.startsWith('https://edge.microsoft.
 // The switch is for every school, so pausing one leaves it where it is.
 const pauseAction = document.getElementById('pauseAction');
 const whenSelect  = document.getElementById('whenSelect');
+const themeSelect = document.getElementById('themeSelect');
 const hoursRow    = document.getElementById('hoursRow');
 const hoursFrom   = document.getElementById('hoursFrom');
 const hoursTo     = document.getElementById('hoursTo');
@@ -70,6 +71,7 @@ function renderSwitch() {
   card.classList.toggle('active', on && !paused);
   statusEl.textContent = statusFor(on, paused, now);
   whenSelect.value = mode;
+  themeSelect.value = DarkboardSettings.themeOf(stored);
   hoursRow.hidden = mode !== 'hours';
   hoursFrom.value = toField(hours.from);
   hoursTo.value = toField(hours.to);
@@ -91,6 +93,8 @@ whenSelect.addEventListener('change', () => {
     ...(whenSelect.value === 'system' ? { systemDark: computerIsDark() } : {}),
   });
 });
+
+themeSelect.addEventListener('change', () => save({ theme: themeSelect.value }));
 
 for (const field of [hoursFrom, hoursTo]) {
   field.addEventListener('change', () => {

@@ -113,6 +113,8 @@
     const HOUR = Number(params.get('hour') || 22);
     const NOW = new Date(2027, 0, 20, HOUR).getTime();
     const COMPUTER_DARK = params.get('computer') === 'dark';
+    // ?theme= is the one chosen.
+    if (params.has('theme')) STORED.theme = params.get('theme');
     if (WHEN === 'hours') STORED.darkSchedule = { mode: 'hours', from: 1200, to: 420 };
     if (WHEN === 'system') STORED.darkSchedule = { mode: 'system' };
     if (params.has('held')) {
@@ -456,6 +458,41 @@
         if (bottom > 600) failures.push(`with hours showing, what is due ends ${bottom}px down, past the 600 Chrome shows`);
       }
       check('sideways scroll', doc.documentElement.scrollWidth > win.innerWidth, false);
+      return { failures };
+    };
+
+    // Which theme. For any ?theme=.
+    window.__checkTheme = async function () {
+      const doc = await window.__ready;
+      const win = doc.defaultView;
+      await new Promise(r => setTimeout(r, 150));
+      const failures = [];
+      const check = (what, got, want) => {
+        if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const select = doc.getElementById('themeSelect');
+      if (!select) return { failures: ['there is no way to choose a theme'] };
+      const known = ['standard', 'black', 'soft'];
+      const asked = params.get('theme');
+      check('chosen', select.value, known.includes(asked) ? asked : 'standard');
+      check('choices', [...select.options].map((o) => [o.value, o.textContent]), [['standard', 'Standard'], ['black', 'True black'], ['soft', 'Softer']]);
+      check('labelled', select.getAttribute('aria-label'), 'Theme');
+      win.__storageSets.length = 0;
+      for (const theme of known) { select.value = theme; select.dispatchEvent(new win.Event('change', { bubbles: true })); }
+      check('written', win.__storageSets, known.map((theme) => ({ theme })));
+      // The two menus share a row; a name cut short is one nobody can read.
+      for (const id of ['whenSelect', 'themeSelect']) {
+        const el = doc.getElementById(id);
+        const ruler = doc.createElement('span');
+        ruler.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${win.getComputedStyle(el).font}`;
+        doc.body.append(ruler);
+        for (const option of el.options) {
+          ruler.textContent = option.textContent;
+          const room = el.clientWidth - 12 - 18;
+          if (ruler.getBoundingClientRect().width > room) failures.push(`${id}: "${option.textContent}" needs ${Math.ceil(ruler.getBoundingClientRect().width)}px and has ${room}`);
+        }
+        ruler.remove();
+      }
       return { failures };
     };
 

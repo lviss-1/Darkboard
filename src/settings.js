@@ -23,7 +23,11 @@ const DarkboardSettings = (() => {
   // frame cannot look for itself: Chrome tells it what the frame element
   // around it is set to, which is dark because this theme set it.
   const SYSTEM_KEY = 'systemDark';
-  const KEYS = [DARK_KEY, PAUSED_KEY, SCHEDULE_KEY, HELD_KEY, SYSTEM_KEY];
+  const THEME_KEY = 'theme';
+  const KEYS = [DARK_KEY, PAUSED_KEY, SCHEDULE_KEY, HELD_KEY, SYSTEM_KEY, THEME_KEY];
+
+  const THEMES = ['standard', 'black', 'soft'];
+  const themeOf = (stored) => (THEMES.includes(stored?.[THEME_KEY]) ? stored[THEME_KEY] : 'standard');
 
   const DEFAULT_HOURS = { from: 20 * 60, to: 7 * 60 };
   const DAY_MINUTES = 24 * 60;
@@ -137,17 +141,19 @@ const DarkboardSettings = (() => {
   // ─── The mirror ───────────────────────────────────────────────────────
   // What the first frame has to go on, before storage answers. With a schedule
   // it has to be the rule: an answer written at noon is wrong after dark, and
-  // the first page of the evening would flash white. Without one it stays the
-  // on or off that earlier versions wrote. Only this site's own pause goes in,
-  // because the page's origin can read it.
+  // the first page of the evening would flash white. With nothing to say but
+  // on or off it stays what earlier versions wrote. Only this site's own pause
+  // goes in, because the page's origin can read it.
 
   function toMirror(stored, site) {
-    if (modeOf(stored) === 'always') return isDark(stored, site) ? 'on' : 'off';
+    if (modeOf(stored) === 'always' && themeOf(stored) === 'standard') return isDark(stored, site) ? 'on' : 'off';
     return JSON.stringify({
+      [DARK_KEY]: stored[DARK_KEY],
       [PAUSED_KEY]: isPaused(stored, site) ? [site] : [],
       [SCHEDULE_KEY]: stored[SCHEDULE_KEY],
       [HELD_KEY]: stored[HELD_KEY] ?? null,
       [SYSTEM_KEY]: stored[SYSTEM_KEY],
+      [THEME_KEY]: themeOf(stored),
     });
   }
 
@@ -164,7 +170,7 @@ const DarkboardSettings = (() => {
   const touches = (changes) => KEYS.some((key) => key in changes);
 
   return {
-    KEYS, modeOf, hoursOf, nextChange, isHeld, isOn, isPaused, isDark,
+    KEYS, themeOf, modeOf, hoursOf, nextChange, isHeld, isOn, isPaused, isDark,
     withPause, withPausesWhere, withSchedule, withSystem, afterSwitch, afterShortcut, toMirror, fromMirror, touches,
   };
 })();

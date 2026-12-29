@@ -80,10 +80,28 @@ const DarkboardAccent = (() => {
     return (hi + 0.05) / (lo + 0.05);
   }
 
-  // The surface ladder from dark-mode.css section 1. The focus ring has to
-  // clear every one of these, because it can be drawn on any of them.
-  const SURFACES = ['#0a0a0c', '#131319', '#1f1f27', '#26262f', '#2b2b35', '#383844', '#3f2b3e'];
-  const PAGE = SURFACES[0];
+  // The surface ladders from dark-mode.css section 1, one per theme, canvas
+  // first. The focus ring has to clear every one of these, because it can be
+  // drawn on any of them.
+  //
+  // `hover` is the interactive hover surface: each school's own hue at the
+  // lightness and chroma of this theme. It was a fixed Iona tint, so every
+  // other school got maroon hovers beside its own accent (a tester's
+  // screenshots from UMBC, indigo, showed it).
+  const THEMES = {
+    standard: {
+      surfaces: ['#0a0a0c', '#131319', '#1f1f27', '#26262f', '#2b2b35', '#383844'],
+      hover: { L: 0.320, C: 0.043 },
+    },
+    black: {
+      surfaces: ['#000000', '#0e0e13', '#19191f', '#202028', '#25252e', '#32323d'],
+      hover: { L: 0.300, C: 0.043 },
+    },
+    soft: {
+      surfaces: ['#1c1c22', '#24242b', '#2f2f38', '#363640', '#3b3b46', '#484855'],
+      hover: { L: 0.395, C: 0.043 },
+    },
+  };
   const WHITE = '#ffffff';
   const NEAR_BLACK = '#0a0a0c';
 
@@ -112,13 +130,10 @@ const DarkboardAccent = (() => {
   // used as a source.
   const MIN_CHROMA = 0.035;
 
-  // The hover surface and the link colours were fixed Iona tints, so every
-  // other school got maroon hovers and pink links beside its own accent (a
-  // tester's screenshots from UMBC, indigo, showed both). Iona's shipped
-  // values sit at these OKLCH lightnesses and chromas; each school keeps them
-  // and takes its own hue. The link search starts at Iona's link lightness and
-  // only climbs, so Iona's own link moves as little as possible.
-  const HOVER_SURFACE = { L: 0.320, C: 0.043 };
+  // The link colours were fixed Iona tints as well. Iona's shipped values sit
+  // at these OKLCH lightnesses and chromas; each school keeps them and takes
+  // its own hue. The link search starts at Iona's link lightness and only
+  // climbs, so Iona's own link moves as little as possible.
   const LINK = { L: 0.744, C: 0.093 };
   const LINK_HOVER = { step: 0.10, C: 0.064 };
   const LINK_TARGET = 4.5;
@@ -127,12 +142,13 @@ const DarkboardAccent = (() => {
   const labelFor = (fill) => (contrast(WHITE, fill) >= contrast(NEAR_BLACK, fill) ? WHITE : NEAR_BLACK);
 
   /**
-   * Derives the full accent ramp from a base colour.
+   * Derives the full accent ramp from a base colour, for one theme.
    * Returns null when the colour cannot produce an accessible ramp, so the
    * caller falls back to the stylesheet's own values rather than shipping
    * something unreadable.
    */
-  function derive(base) {
+  function derive(base, theme = THEMES.standard) {
+    const PAGE = theme.surfaces[0];
     const lch = toLCH(base);
     if (!lch || !Number.isFinite(lch.L)) return null;
     if (lch.C < MIN_CHROMA) return null;
@@ -205,8 +221,8 @@ const DarkboardAccent = (() => {
     // This school's hover surface stands in for Iona's in the ladder, so the
     // ring and the link below are measured against the surface they will
     // actually sit on.
-    const hoverSurface = fromLCH({ L: HOVER_SURFACE.L, C: Math.min(C, HOVER_SURFACE.C), H });
-    const surfaces = SURFACES.slice(0, -1).concat(hoverSurface);
+    const hoverSurface = fromLCH({ L: theme.hover.L, C: Math.min(C, theme.hover.C), H });
+    const surfaces = theme.surfaces.concat(hoverSurface);
     const worst = (hex) => Math.min.apply(null, surfaces.map((s) => contrast(hex, s)));
 
     // The ring is measured against the surfaces and not against the fill,
@@ -269,7 +285,7 @@ const DarkboardAccent = (() => {
   // both of those.
   const DEFAULT_BASE = '#4a5a8a';
 
-  return { derive, baseFor, contrast, toLCH, fromLCH, labelFor, SURFACES, INSTITUTIONS, DEFAULT_BASE };
+  return { derive, baseFor, contrast, toLCH, fromLCH, labelFor, THEMES, INSTITUTIONS, DEFAULT_BASE };
 })();
 
 // Read by test/accent.test.js, which evaluates this file directly. Guarded so

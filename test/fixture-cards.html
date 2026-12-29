@@ -16,7 +16,9 @@
      ?user=2    signs in a second student, whose overall grade in the first
                 course is 71. With ?warm, that is one tab handed from one
                 student to the next.
-     ?whoami=503  makes the identity request fail. -->
+     ?whoami=503  makes the identity request fail; 401 is signed out.
+     ?remembered=_900_1  the worker holds a due count belonging to that student.
+     ?slowWorker  it takes a while to say so, as one that has to wake up does. -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -114,7 +116,11 @@
         runtime: {
           onMessage: { addListener() {} },
           // What the worker hears, for the toolbar count and the popup.
-          sendMessage: (message) => { window.__messages.push(message); return Promise.resolve(); },
+          sendMessage: (message) => {
+            window.__messages.push(message);
+            if (message.type !== 'DARKBOARD_DUE_OWNER') return Promise.resolve();
+            return new Promise((resolve) => setTimeout(() => resolve(params.get('remembered')), params.has('slowWorker') ? 700 : 0));
+          },
         },
       };
       window.__messages = [];
@@ -626,7 +632,8 @@
       check('counts', [first.total, first.overdue], [6, 1]);
       check('names', [first.names._101_1, first.names._105_1, '' in first.names], ['External overall grade', 'Decorated by BetterCampus', false]);
       check('links', first.links._201_1, __expectedLinks._101_1.map((path) => location.origin + path)[0]);
-      check('nothing else goes with it', Object.keys(first).sort(), ['links', 'names', 'overdue', 'total', 'type']);
+      check('whose it is', first.owner, '_900_1');
+      check('nothing else goes with it', Object.keys(first).sort(), ['links', 'names', 'overdue', 'owner', 'total', 'type']);
       check('no titles or dates', /Lab 4|Quiz 11|20\d\d-/.test(JSON.stringify(first)), false);
 
       for (let i = 0; i < 3; i++) await poke();
@@ -640,6 +647,30 @@
       await poke();
       check('messages while Blackboard is unreachable', due().length, 2);
       window.__api.down.clear();
+      return { failures };
+    };
+
+    // The count on the toolbar outlives the page. Whoever loads the next page
+    // must not be shown one that is not theirs. Uses ?remembered=, ?whoami=.
+    window.__ownership = async function () {
+      await __settle();
+      if (params.has('slowWorker')) await new Promise((r) => setTimeout(r, 900));
+      const failures = [];
+      const check = (what, got, want) => {
+        if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const sent = (type) => __messages.filter((m) => m.type === type).length;
+      const whoami = Number(params.get('whoami') || 200);
+      const held = params.get('remembered');
+      const someoneElses = Boolean(held) && (whoami === 401 || (whoami === 200 && held !== '_900_1'));
+      check('asked whose the count is', sent('DARKBOARD_DUE_OWNER'), 1);
+      check('told to forget it', sent('DARKBOARD_DUE_FORGET'), someoneElses ? 1 : 0);
+      // One answer serves the count and the card cache alike.
+      if (whoami === 200) check('identity requests', requestsTo('users/me'), 1);
+      if (whoami !== 200) check('nothing announced without knowing whose it is', sent('DARKBOARD_DUE'), 0);
+      // The other way round, forgetting would take the new student's count.
+      const order = __messages.map((m) => m.type).filter((type) => type !== 'DARKBOARD_DUE_OWNER');
+      if (someoneElses && whoami === 200) check('forgotten before the new count is sent', order, ['DARKBOARD_DUE_FORGET', 'DARKBOARD_DUE']);
       return { failures };
     };
 

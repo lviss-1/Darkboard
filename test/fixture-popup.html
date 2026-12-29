@@ -65,8 +65,10 @@
       ],
     };
     // What the cards told the worker earlier. One link is hostile.
+    // ?owner= is whose it is; the student signed in is _900_1.
+    const OWNER = params.get('owner') || '_900_1';
     const REMEMBERED = {
-      total: 9, overdue: 9,
+      owner: OWNER, total: 9, overdue: 9,
       names: { _1_1: 'Data Structures', _2_1: 'World History' },
       links: { _11_1: 'https://online.iona.edu/ultra/redirect?contentId=_11_1', _12_1: 'https://evil.test/ultra/x' },
     };
@@ -119,6 +121,9 @@
           if (kind === 'slow') return new Promise(() => {});
           if (kind === 'html') return Promise.resolve(new Response('<!DOCTYPE html><title>Sign in</title>', { status: 200 }));
           const status = kind === 'signedout' ? 401 : kind === 'down' ? 503 : 200;
+          if (String(url).endsWith('/users/me')) {
+            return Promise.resolve(new Response('{"id":"_900_1"}', { status: ${params.has('nobody')} ? 503 : status }));
+          }
           return Promise.resolve(new Response(${JSON.stringify(JSON.stringify(DUE_BODY)).replace(/</g, '\\u003c')}, { status, headers: { 'Content-Type': 'application/json' } }));
         };
         window.chrome = {
@@ -306,10 +311,10 @@
         return { failures };
       }
 
-      const [asked = []] = win.__asked;
-      check('requests', win.__asked.length, 1);
-      check('asked', new URL(asked[0]).origin + new URL(asked[0]).pathname, 'https://online.iona.edu/learn/api/v1/calendars/todo/studentItems');
-      check('as the student, with a time limit', asked.slice(1), ['include', true]);
+      check('asked', win.__asked.map(([url]) => url.split('?')[0].replace('https://online.iona.edu', '')).sort(), [
+        '/learn/api/public/v1/users/me', '/learn/api/v1/calendars/todo/studentItems',
+      ]);
+      check('as the student, with a time limit', win.__asked.every(([, credentials, limited]) => credentials === 'include' && limited), true);
       check('card', shown(el('dueCard')), true);
       check('names the school', text('dueSchool'), 'online.iona.edu');
       check('announced', el('dueNote').getAttribute('aria-live'), 'polite');
@@ -325,22 +330,26 @@
       const record = win.__session['due:online.iona.edu'];
 
       if (DUE === 'items' || DUE === 'otherTab') {
+        // Names and links left by another student, or by nobody we can name,
+        // are not used.
+        const mine = OWNER === '_900_1' && !params.has('nobody');
         check('rows', rows.map((r) => [r.state, r.title, r.course]), [
-          ['overdue', 'Lab 4 write-up', 'Data Structures'],
-          ['today', '<img src=x onerror="window.__pwned = true">', 'World History'],
-          ['upcoming', 'Assignment 7: Web interface using AI tools and a very long title', 'Data Structures'],
+          ['overdue', 'Lab 4 write-up', mine ? 'Data Structures' : null],
+          ['today', '<img src=x onerror="window.__pwned = true">', mine ? 'World History' : null],
+          ['upcoming', 'Assignment 7: Web interface using AI tools and a very long title', mine ? 'Data Structures' : null],
           ['upcoming', 'Exam 3', null],
         ]);
         check('when', rows.slice(0, 2).map((r) => r.when), ['Overdue', 'Today']);
         check('links', rows.map((r) => r.href.replace('https://online.iona.edu', '')), [
-          '/ultra/redirect?contentId=_11_1', '/ultra/courses/_2_1/outline', '/ultra/courses/_1_1/outline', '/ultra/courses/_3_1/outline',
+          mine ? '/ultra/redirect?contentId=_11_1' : '/ultra/courses/_1_1/outline', '/ultra/courses/_2_1/outline', '/ultra/courses/_1_1/outline', '/ultra/courses/_3_1/outline',
         ]);
         check('open in a new tab', rows.every((r) => r.newTab), true);
         check('titles are text', [win.__pwned, doc.querySelector('#dueList img')], [undefined, null]);
         check('note', text('dueNote'), '6 due, 1 overdue');
         check('the rest', [text('dueMore'), el('dueMore').href], ['2 MORE ON YOUR COURSE LIST', 'https://online.iona.edu/ultra/course']);
         // The toolbar count follows, and names and links are kept for next time.
-        check('remembered', record, { ...REMEMBERED, total: 6, overdue: 1 });
+        check('remembered', record, params.has('nobody') ? undefined
+          : { ...REMEMBERED, ...(mine ? {} : { owner: '_900_1', names: {}, links: {} }), total: 6, overdue: 1 });
       } else {
         check('rows', rows, []);
         const NOTE = {

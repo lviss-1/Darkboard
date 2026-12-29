@@ -19,7 +19,7 @@ lives in `test/README.md` and in the rationale comments above each block of
 |---|---|
 | `manifest.json` | Injects `src/accent.js`, `src/due.js`, `src/content.js`, `src/course-cards.js`, plus `src/dark-mode.css` and `src/course-cards.css`, at `document_start` in **all frames** |
 | `src/content.js` | Gate, preference mirror, observers, inline-style passes, grade colorizer (~1,040 lines) |
-| `src/course-cards.js` | Collapsible Due section on the course-list cards, plus the overall-grade badge when the student opts in (see **Course cards**). Top frame only. Of `chrome.*` it uses the `showCardGrades` preference and one message, `DARKBOARD_DUE` |
+| `src/course-cards.js` | Collapsible Due section on the course-list cards, plus the overall-grade badge when the student opts in (see **Course cards**). Top frame only. Of `chrome.*` it uses the `showCardGrades` preference and three messages about the due count |
 | `src/due.js` | What Blackboard's to-do answer means: request path, order, labels, safe links. Pure; a classic script like `accent.js`, shared by the cards and the popup. Also `require`d by Node |
 | `src/due-store.js` | ES module: the counts, course names and links remembered per school, in `chrome.storage.session` |
 | `src/popup-due.js` | The popup's DUE SOON list (see **What is due**) |
@@ -171,12 +171,19 @@ fight over the page, and nobody updating needs a welcome.
   origin, 401 without). Chrome names no origin on such a GET, and sends the
   session cookies, `SameSite=Strict` included.
 - **What is remembered**, per school in `chrome.storage.session` (`due:<host>`):
-  counts, course names by id, links by content id. **Never a title or a
-  date.** Memory only, gone when the browser closes; `lastSchool` is the one
-  thing on disk. A 401 forgets that school's record, a failure keeps it.
-- `course-cards.js` sends the record as `DARKBOARD_DUE` once it knows it, and
-  again only when it changes. The worker takes the school from the sender, not
-  from the message. `paintBadge()` follows storage: the count for
+  whose it is, counts, course names by id, links by content id. **Never a
+  title or a date.** Memory only, gone when the browser closes; `lastSchool`
+  is the one thing on disk.
+- **The record has an `owner`**, because the count outlives the page. Every
+  top-frame load asks the worker whose it is (`DARKBOARD_DUE_OWNER`) and, only
+  if there is one, asks `users/me`; nobody or somebody else means
+  `DARKBOARD_DUE_FORGET`. A failure keeps it. The popup checks the same way,
+  and uses remembered names and links only for their owner. The count can
+  still show on a school's own sign-in site, until the next Blackboard page.
+- `course-cards.js` sends the record as `DARKBOARD_DUE` once it knows it and
+  whose it is, and again only when it changes. It waits for the owner check
+  first (`countChecked`), or forgetting the last student's would take this
+  one's. The worker takes the school from the sender, not from the message. `paintBadge()` follows storage: the count for
   `lastSchool`, red when anything is overdue. It replaced "ON" in 1.6.0.
 - Chrome cuts a popup off at 600px. Panels the student must act on go above
   the list (`showPanel({ first: true })`).
@@ -245,7 +252,8 @@ schools; nothing is kept in storage.
     removed when the grade is withdrawn. A request that failed keeps it.
 - Data, same-origin with the student's session, the endpoints Ultra's own pages call:
   - `GET /learn/api/public/v1/users/me` → the user id, once per load that
-    shows cards, grades on or off: it decides whose cache this is;
+    shows cards, grades on or off, or that finds a due count remembered: it
+    decides whose both are;
   - `GET /learn/api/v1/calendars/todo/studentItems?since=now&until=+14d` →
     `overdueItems` / `dueTodayItems` / `futureDueItems`, each item with
     `column.courseId`. **A past `since` is a 400**; the server decides overdue;
@@ -386,8 +394,9 @@ exceeds (0,3,x); those ID selectors make that claim inaccurate.
 - **Never modify what a student is writing or choosing.** Editable content and
   answer choices are off limits to every pass that changes the DOM.
 - **Never draw cached student data before knowing whose it is.**
-- **Never store what a student has due**, only how much. Titles and dates come
-  from Blackboard each time, as whoever is signed in.
+- **Never store the title or date of anything a student has due.** Those come
+  from Blackboard each time, as whoever is signed in. Counts, course names and
+  links may be remembered, in memory only and with an `owner`.
 - **Scrims are decided by measurement and modality, never by name.** Names only
   *find* candidates. Uncertain cases fall toward painting less (a missed dim is
   cheap; a false dim blacks out the page). Deepest candidate first; an ancestor
@@ -428,8 +437,8 @@ Duplicated values — change every copy together:
 - Storage key `darkModeEnabled`: popup, background, content
   (`PREFERENCE_KEY`), and the stubs in every fixture.
 - Message type `DARKBOARD_PING`: `popup.js`, `background.js`, `content.js`.
-- Message type `DARKBOARD_DUE`: `course-cards.js`, `background.js`,
-  `fixture-cards`. The storage keys behind it (`lastSchool`, `due:<host>`)
+- Message types `DARKBOARD_DUE`, `DARKBOARD_DUE_OWNER` and
+  `DARKBOARD_DUE_FORGET`: `course-cards.js`, `background.js`, `fixture-cards`. The storage keys behind it (`lastSchool`, `due:<host>`)
   live only in `due-store.js` and the `fixture-popup` stub.
 - `HOSTED_PATTERN` and `COMPANY_HOSTS` live only in `src/sites.js`; the
   `fixture-popup` / `fixture-welcome` stubs spell the pattern out.
@@ -495,7 +504,7 @@ Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next stor
 | `fixture-buttons`, `fixture-hover`, `fixture-focus` | Button shapes (incl. Ultra's `bb-svg-icon` star and MUI link-buttons); which elements hover; focus/selection/motion/scrollbar |
 | `fixture-semantics`, `fixture-overrides` | Status colours; inline catchers, striping, MUI label, section 38's light-border recolouring (`__borders`), the unboxed `has-filter` page title |
 | `fixture-progress` | Progress-bar track vs fill vs started stripes across plausible shapes, and fill-vs-track contrast ≥3:1 (`legibility`); the real learning-module bar was never observed |
-| `fixture-cards` | Course-card badge, collapsible Due section and the card-row layout, and the instructor name sitting on the card in dark mode (`instructorOffCard` empty), from live-shaped markup and API stubs (`?grades` to start with the badge on, `?dark`, `?warm`, `?keepOpen`, `?cardsCss=`, `?css=`; `__grades(bool)`, `__openDue`, `__layout`, `__rerender`, `__lateBetterCampus`, `__clickBadge`; data changing under an open page: `__freshness`; one tab, two students: `?grades` then `?grades&warm&user=2` and `__handover`; what it tells the worker: `__announced`) |
+| `fixture-cards` | Course-card badge, collapsible Due section and the card-row layout, and the instructor name sitting on the card in dark mode (`instructorOffCard` empty), from live-shaped markup and API stubs (`?grades` to start with the badge on, `?dark`, `?warm`, `?keepOpen`, `?cardsCss=`, `?css=`; `__grades(bool)`, `__openDue`, `__layout`, `__rerender`, `__lateBetterCampus`, `__clickBadge`; data changing under an open page: `__freshness`; one tab, two students: `?grades` then `?grades&warm&user=2` and `__handover`; what it tells the worker: `__announced`, and whose count it may keep: `__ownership` with `?remembered=`) |
 | `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|hosted\|company\|candidate\|other`, `?store=chrome\|edge`, `__clickSiteAction()`, `__clickDarkToggle()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach, `?due=` and `__checkDue()` for the due list); scan cost (`__run`) |
 
 - **Before/after comparisons:** `git show HEAD:src/content.js > test/.tmp-old-content.js`

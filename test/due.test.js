@@ -43,6 +43,9 @@ check('odd rows are dropped', due.parse({
 const format = (ms) => new Date(ms).toISOString().slice(5, 10);
 check('labels', parsed.map((i) => due.whenLabel(i, format)), ['Overdue', 'Overdue', 'Today', '01-22', '01-25']);
 
+check('who is signed in', due.studentIn({ id: '_900_1', userName: 'x' }), '_900_1');
+check('nobody', [null, {}, { id: 7 }, { id: '' }, 'x'].map(due.studentIn), [null, null, null, null, null]);
+
 const origin = 'https://learn.x.edu';
 const link = (href) => due.safeLink(href, origin);
 check('a deep link', link('/ultra/redirect?contentId=_9_1'), 'https://learn.x.edu/ultra/redirect?contentId=_9_1');

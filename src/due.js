@@ -70,9 +70,14 @@ const DarkboardDue = (() => {
     return url.origin === origin && url.pathname.startsWith('/ultra/') ? url.href : null;
   }
 
+  // Whose session it is. Everything DarkBoard remembers belongs to somebody,
+  // and this is what it is checked against.
+  const IDENTITY_PATH = '/learn/api/public/v1/users/me';
+  const studentIn = (body) => (body && typeof body.id === 'string' && body.id ? body.id : null);
+
   const outlineLink = (courseId, origin) => new URL(`/ultra/courses/${courseId}/outline`, origin).href;
 
-  return { WINDOW_DAYS, requestPath, parse, count, whenLabel, safeLink, outlineLink };
+  return { WINDOW_DAYS, IDENTITY_PATH, requestPath, parse, studentIn, count, whenLabel, safeLink, outlineLink };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = DarkboardDue;

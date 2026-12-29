@@ -7,7 +7,7 @@
  *      the user has enabled from the popup or the welcome page.
  */
 
-import { lastSchool, readDue, saveDue, touchesDue } from './due-store.js';
+import { forgetDue, lastSchool, readDue, saveDue, touchesDue } from './due-store.js';
 import { COMPANY_HOSTS, HOSTED_PATTERN, isCompanyHost, patternFor, sitePatternsFrom } from './sites.js';
 
 // ─── The count on the toolbar button ──────────────────────────────────────
@@ -32,12 +32,28 @@ async function paintBadge() {
   });
 }
 
+const repaintBadge = () => paintBadge()
+  .catch((error) => console.error('DarkBoard: could not show the due count', error));
+
 // From course-cards.js in the page itself. Only a top frame has cards, and the
 // school is whichever site the message came from, not what the message says.
-chrome.runtime.onMessage.addListener((message, sender) => {
-  if (message.type !== 'DARKBOARD_DUE' || sender.frameId !== 0 || !sender.origin) return;
-  saveDue(new URL(sender.origin).hostname, message)
-    .catch((error) => console.error('DarkBoard: could not keep the due count', error));
+// Answered once done, so the page can wait for one before sending the next.
+const DUE_MESSAGES = {
+  DARKBOARD_DUE: (host, message) => saveDue(host, message),
+  DARKBOARD_DUE_OWNER: async (host) => (await readDue(host))?.owner ?? null,
+  DARKBOARD_DUE_FORGET: (host) => forgetDue(host),
+};
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const handle = DUE_MESSAGES[message.type];
+  if (!handle || sender.frameId !== 0 || !sender.origin) return;
+  handle(new URL(sender.origin).hostname, message)
+    .then((answer) => sendResponse(answer ?? null))
+    .catch((error) => {
+      console.error('DarkBoard: could not keep the due count', error);
+      sendResponse(null);
+    });
+  return true;
 });
 
 // ─── Schools enabled at runtime ───────────────────────────────────────────
@@ -145,13 +161,13 @@ async function injectIntoOpenTabs(patterns) {
   }
 }
 
-paintBadge();
+repaintBadge();
 syncSiteScripts();
 
-chrome.runtime.onStartup.addListener(paintBadge);
+chrome.runtime.onStartup.addListener(repaintBadge);
 
 chrome.storage.onChanged.addListener((changes) => {
-  if (touchesDue(changes)) paintBadge();
+  if (touchesDue(changes)) repaintBadge();
 });
 
 chrome.permissions.onAdded.addListener(async ({ origins = [] }) => {

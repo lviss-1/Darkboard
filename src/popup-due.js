@@ -37,17 +37,16 @@ async function schoolFor(site) {
   return await chrome.permissions.contains({ origins: [patternFor(host)] }) ? host : null;
 }
 
-async function ask(origin) {
+async function get(url) {
   try {
-    const response = await fetch(origin + DarkboardDue.requestPath(), {
+    const response = await fetch(url, {
       credentials: 'include',
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (response.status === 401) return { signedOut: true };
-    return { items: response.ok ? DarkboardDue.parse(await response.json()) : null };
+    return { status: response.status, body: response.ok ? await response.json() : null };
   } catch (e) {
-    return { items: null };
+    return { status: 0, body: null };
   }
 }
 
@@ -98,21 +97,30 @@ export async function showDue(site) {
   show('Checking Blackboard…');
   card.hidden = false;
 
-  const { items, signedOut } = await ask(origin);
+  const [todo, me] = await Promise.all([
+    get(origin + DarkboardDue.requestPath()),
+    get(origin + DarkboardDue.IDENTITY_PATH),
+  ]);
 
-  if (signedOut) {
+  if (todo.status === 401) {
     await forgetDue(host);
     show('Sign in to Blackboard to see what’s due.', { action: { label: 'OPEN BLACKBOARD', href: courseList } });
     return;
   }
+  const items = DarkboardDue.parse(todo.body);
   if (!items) {
     show('Couldn’t get your due dates from Blackboard.', { action: { label: 'OPEN YOUR COURSE LIST', href: courseList } });
     return;
   }
 
-  const known = { names: {}, links: {}, ...await readDue(host) };
+  // The list is this student's whoever they are: their session fetched it.
+  // What was remembered is used, and replaced, only once we know it is theirs.
+  const owner = DarkboardDue.studentIn(me.body);
+  const record = await readDue(host);
+  const { names, links } = owner && record?.owner === owner ? record : { names: {}, links: {} };
   const { total, overdue } = DarkboardDue.count(items);
-  await saveDue(host, { ...known, total, overdue });
+  if (owner) await saveDue(host, { owner, total, overdue, names, links });
+  else await forgetDue(host);
 
   if (!total) {
     show(`Nothing due in the next ${DarkboardDue.WINDOW_DAYS / 7} weeks`);
@@ -120,7 +128,7 @@ export async function showDue(site) {
   }
   const rest = total - SHOWN;
   show(overdue ? `${total} due, ${overdue} overdue` : `${total} due`, {
-    rows: items.slice(0, SHOWN).map((item) => buildRow(item, origin, known)),
+    rows: items.slice(0, SHOWN).map((item) => buildRow(item, origin, { names, links })),
     action: rest > 0 ? { label: `${rest} MORE ON YOUR COURSE LIST`, href: courseList } : null,
   });
 }

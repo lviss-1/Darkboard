@@ -3,7 +3,9 @@
  *
  * Counts for the toolbar button, and the course names and deep links the popup
  * cannot read from the to-do list. Never a title or a date: the popup asks
- * Blackboard for those each time, as whoever is signed in then.
+ * Blackboard for those each time, as whoever is signed in then. Each record
+ * says whose it is, and course-cards.js has it forgotten when a page is loaded
+ * by anybody else.
  *
  * Kept in session storage, which Chrome holds in memory and drops when the
  * browser closes, because a school computer is shared. Only the name of the
@@ -23,8 +25,8 @@ export async function readDue(host) {
   return (await chrome.storage.session.get(key))[key] || null;
 }
 
-export async function saveDue(host, { total, overdue, names = {}, links = {} }) {
-  await chrome.storage.session.set({ [PREFIX + host]: { total, overdue, names, links } });
+export async function saveDue(host, { owner, total, overdue, names, links }) {
+  await chrome.storage.session.set({ [PREFIX + host]: { owner, total, overdue, names, links } });
   await chrome.storage.local.set({ [SCHOOL_KEY]: host });
 }
 

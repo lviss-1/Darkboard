@@ -177,6 +177,18 @@ than the declared rules. The API response shapes are live, the values
 invented. `window.fetch` is stubbed for the five `/learn/api/` endpoints and
 counts every request.
 
+**Whose count it is.** The toolbar count outlives the page, so each load checks
+that it belongs to whoever is signed in. `await __ownership()` returns
+`{ failures: [] }`:
+
+| Load | Expected |
+|---|---|
+| `?remembered=_900_1` | Kept; one `users/me`, shared with the card cache |
+| `?remembered=_777_1`, also with `&slowWorker` | Forgotten before the new student's count is sent, however long the worker takes |
+| `?remembered=_900_1&whoami=401` | Forgotten, and nothing announced |
+| `?remembered=_900_1&whoami=503` | Kept: unreachable is not signed out |
+| nothing remembered | Nobody is asked |
+
 **What the worker hears.** `await __announced()` returns `{ failures: [] }`:
 one `DARKBOARD_DUE` per load with counts, course names and links, never a title
 or a date; none for unrelated changes or while Blackboard is unreachable; one
@@ -582,6 +594,7 @@ entirely.
 | `slow` | "Checking Blackboard…" |
 | `otherTab` | From a tab that is not Blackboard, the last school's list |
 | `noSchool`, `revoked` | No card and no request |
+| `items&owner=_777_1`, `items&nobody` | The list, without the names and links another student left; the record is replaced, or dropped when nobody can be named |
 
 Text is at least 4.5:1 and 11px throughout. `?site=static&silent&due=items` with
 `__checkReach()` holds the reload offer above 600px, where Chrome cuts a popup
@@ -1013,7 +1026,9 @@ For the due list (1.6.0), the local page also signs students in with a
 
 - the popup, opened from a tab that is not Blackboard, lists the signed-in
   student's work, and after someone else signs in only theirs;
-- signing out empties the list, the count and the remembered names;
+- signing out empties the list, the count and the remembered names, on the
+  next Blackboard page and without opening the popup, and so does another
+  student signing in; an outage does not;
 - the tab in front decides between two schools, and a removed school is not
   asked;
 - the count survives the worker being stopped, and no title or date is in

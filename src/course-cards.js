@@ -75,6 +75,8 @@
   // signed in now. Nothing is drawn from it before then.
   let unclaimed = storedCache();
   let announced = null;
+  let identifying = null;
+  let countChecked = Promise.resolve();
   const reported = new Set();
 
   // ─── Storage ────────────────────────────────────────────────────────────
@@ -198,11 +200,17 @@
     }
   }
 
-  async function identify() {
-    if (cache.owner) return cache.owner;
-    const { body } = await fetchJson('/learn/api/public/v1/users/me');
-    if (body && typeof body.id === 'string') cache.owner = body.id;
-    return cache.owner;
+  // One answer serves the card cache and the toolbar count. `known` is false
+  // when Blackboard could not be reached, which is not the same as nobody
+  // being signed in, and is asked again.
+  function identify() {
+    identifying ||= fetchJson(DarkboardDue.IDENTITY_PATH).then(({ body, transient }) => {
+      const id = DarkboardDue.studentIn(body);
+      if (id) cache.owner = id;
+      if (transient) identifying = null;
+      return { id, known: !transient };
+    });
+    return identifying;
   }
 
   // The old list stays drawn until the new one arrives.
@@ -551,16 +559,37 @@
     return missing;
   }
 
+  // An old page whose extension was updated throws here, like every other
+  // chrome.* call.
+  async function tellWorker(message) {
+    try {
+      return await chrome.runtime.sendMessage(message);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // The count on the toolbar button outlives the page it came from, and on a
+  // shared computer the next page may be loaded by somebody else, who would
+  // see how much the last student has due. Asks Blackboard only when there is
+  // a count to give up.
+  async function checkCountOwner() {
+    const owner = await tellWorker({ type: 'DARKBOARD_DUE_OWNER' });
+    if (!owner) return;
+    const { id, known } = await identify();
+    if (known && id !== owner) await tellWorker({ type: 'DARKBOARD_DUE_FORGET' });
+  }
+
   // Tells the worker how much is due, for the toolbar button, and what the
   // popup cannot get from the to-do list itself: a course's name is only on
-  // its card, and an item's link costs a request each. An old page whose
-  // extension was updated throws here, like every other chrome.* call.
+  // its card, and an item's link costs a request each.
   function announceDue() {
-    if (!cache.due || cache.due.failed) return;
+    if (!cache.owner || !cache.due || cache.due.failed) return;
     const courses = Object.values(cache.due.byCourse);
     const sum = (field) => courses.reduce((n, course) => n + course[field], 0);
     const message = {
       type: 'DARKBOARD_DUE',
+      owner: cache.owner,
       total: sum('total'),
       overdue: sum('overdue'),
       names: courseNames(),
@@ -569,9 +598,7 @@
     const words = JSON.stringify(message);
     if (words === announced) return;
     announced = words;
-    try {
-      chrome.runtime.sendMessage(message).catch(() => {});
-    } catch (e) {}
+    tellWorker(message);
   }
 
   // BetterCampus's cards included: it owns how they look, not what they are.
@@ -594,14 +621,14 @@
     refreshing = (async () => {
       const signedIn = identify();
       if (unclaimed) {
-        claimCache(await signedIn);
+        claimCache((await signedIn).id);
         if (!renderQuietly()) return;
       }
 
       const courseIds = [...new Set(ownCards().map(courseIdOf))];
       const tasks = [() => loadDue()];
       if (showGrades) {
-        const userId = await signedIn;
+        const { id: userId } = await signedIn;
         if (userId) {
           for (const id of courseIds) {
             if (!fresh(cache.grades[id])) tasks.push(() => loadGrade(id, userId));
@@ -625,6 +652,9 @@
     } finally {
       refreshing = null;
     }
+    // Forgetting the last student's count after sending this one's would take
+    // the wrong one.
+    await countChecked;
     announceDue();
 
     if (refreshQueued) {
@@ -651,6 +681,7 @@
 
   function start() {
     if (observer || !document.body) return;
+    countChecked = checkCountOwner();
     observer = new MutationObserver(scheduleRender);
     // Ultra navigates without a load, and the list can still be mounted under
     // the course being left, so coming back to it may mutate nothing.

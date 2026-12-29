@@ -38,7 +38,7 @@
   <script>
     const params = new URLSearchParams(location.search);
     const CASE = params.get('case') || 'logo';
-    const HOST = location.hostname;
+    const KEY = `schoolColour:${location.hostname}`;
     localStorage.removeItem('darkboard.enabled');
 
     // Drawn here so that the picture is on this origin, as a school's is.
@@ -63,7 +63,7 @@
       return new Promise((r) => { img.onload = r; img.onerror = r; });
     };
 
-    const stored = { schoolColours: undefined };
+    const stored = {};
     const listeners = [];
     window.__sets = [];
     window.chrome = {
@@ -93,8 +93,8 @@
       const logo = await picture(MAROON);
       window.__logo = logo;
       const seen = { known: { src: logo, hex: '#112233' }, changed: { src: 'blob:older', hex: '#112233' }, off: { src: logo, hex: '#681838', off: true } }[CASE];
-      if (seen) stored.schoolColours = { [HOST]: seen };
-      if (CASE === 'pinned') DarkboardAccent.INSTITUTIONS[HOST] = '#6f2c3e';
+      if (seen) stored[KEY] = seen;
+      if (CASE === 'pinned') DarkboardAccent.INSTITUTIONS[location.hostname] = '#6f2c3e';
 
       if (['logo', 'login', 'pinned', 'known', 'changed', 'off'].includes(CASE)) await add(rail, logo);
       if (CASE === 'svg') await add(rail, URL.createObjectURL(new Blob([SVG], { type: 'image/svg+xml' })));
@@ -122,12 +122,12 @@
       const failures = [];
       const near = (hex, want) => { const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); return hex && p(hex).every((v, i) => Math.abs(v - p(want)[i]) <= 10); };
       const accent = document.documentElement.style.getPropertyValue('--accent-primary').trim();
-      const saved = (stored.schoolColours || {})[HOST];
+      const saved = stored[KEY];
       const INDIGO = '#4a5a8a';
       const want = { logo: '#681838', svg: '#154733', late: '#681838', changed: '#681838', known: '#112233', pinned: '#6f2c3e' }[CASE] || INDIGO;
       if (!near(accent, want)) failures.push(`accent is ${accent}, expected about ${want}`);
 
-      const writes = __sets.filter((s) => s.schoolColours).length;
+      const writes = __sets.filter((s) => KEY in s).length;
       const writesWanted = { logo: 1, svg: 1, late: 1, changed: 1, grey: 1, foreign: 0, avatar: 0, content: 0, login: 0, pinned: 0, known: 0, off: 0 }[CASE];
       if (writes !== writesWanted) failures.push(`${writes} writes, expected ${writesWanted}`);
       // So that a logo with nothing in it is not read again on every load.

@@ -95,10 +95,13 @@ dark. `darkModeEnabled` is the main switch (`!== false`, so absent = on) and
 **Toggle flow.** `chrome.storage.local` is the only path. Write a setting
 from anywhere; every frame of every themed tab hears
 `chrome.storage.onChanged` and runs `follow()` (the mirror, the theme and
-accent, then `applyPreference()`: the flag, the gate, the enhancements). There is no toggle message. Until 1.5.0 the popup
-also announced each change through a relay in the worker, so nothing but the
-popup could change the theme of an open tab. Do not add a second path: it
-applies changes twice.
+accent, then `applyPreference()`: the flag, the gate, the enhancements). There
+is no toggle message. Until 1.5.0 the popup also announced each change through
+a relay in the worker, so nothing but the popup could change the theme of an
+open tab. Do not add a second path: it applies changes twice.
+The open popup follows the same event (`withChanges`). The paused sites are one
+list, saved whole, so from an old copy, pausing one school would resume another
+paused meanwhile.
 
 **Tabs out of reach.** An update cuts open tabs off from the extension: their
 old scripts keep running but hear nothing. The popup sends the active tab
@@ -194,7 +197,10 @@ accessible ramp → written inline on `<html>`. A `null` ramp or a missing
 **School colours.** `school-colour.js` looks for the logo on `/ultra/` pages of
 any school not in `INSTITUTIONS`, reads it through a canvas
 (`baseFromPixels()`: the commonest hue, white, black and grey ignored) and
-stores `schoolColours[host] = { src, hex, off }`.
+stores `schoolColour:<host>` = `{ src, hex, off }`.
+- **One key per school, not one map**, because each school's page writes its
+  own: two opened together would each save the map without the other's.
+  `keysFor(site)` is what to read; `KEYS` alone has no colour in it.
 - **Found by measurement, not by name:** a same-origin `<img>` at the very top
   left, outside the page's content, and never a person's picture. The student's
   photo sits in the same rail. Sign-in pages are left out because their logo
@@ -498,8 +504,9 @@ Duplicated values — change every copy together:
   `[style*="#6f2c3e"]` selector in section 27 *matches* Blackboard's inline
   value and is not a copy of the token.
 - Storage keys for the theme: `settings.js` `KEYS`, the default `background.js`
-  seeds, `popup.js` (`theme`, `systemDark`, `schoolColours`), `school-colour.js`,
-  and the fixture stubs.
+  seeds, `popup.js` (`theme`, `systemDark`), and the fixture stubs. A school's
+  colour has its key made by `settings.js`, and spelled out in `fixture-logo`,
+  `fixture-popup` and `settings.test.js`.
 - Theme names: `settings.js` `THEMES`, `accent.js` `THEMES`, section 1b, the
   popup's menu.
 - Command name `toggle-dark-mode`: `manifest.json`, `background.js`, `popup.js`,
@@ -577,7 +584,7 @@ Anything shipped | `src/`, `popup.html` and `welcome.html` land in the next stor
 | `fixture-semantics`, `fixture-overrides` | Status colours; inline catchers, striping, MUI label, section 38's light-border recolouring (`__borders`), the unboxed `has-filter` page title |
 | `fixture-progress` | Progress-bar track vs fill vs started stripes across plausible shapes, and fill-vs-track contrast ≥3:1 (`legibility`); the real learning-module bar was never observed |
 | `fixture-cards` | Course-card badge, collapsible Due section and the card-row layout, and the instructor name sitting on the card in dark mode (`instructorOffCard` empty), from live-shaped markup and API stubs (`?grades` to start with the badge on, `?dark`, `?warm`, `?keepOpen`, `?cardsCss=`, `?css=`; `__grades(bool)`, `__openDue`, `__layout`, `__rerender`, `__lateBetterCampus`, `__clickBadge`; data changing under an open page: `__freshness`; one tab, two students: `?grades` then `?grades&warm&user=2` and `__handover`; what it tells the worker: `__announced`, and whose count it may keep: `__ownership` with `?remembered=`) |
-| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|hosted\|company\|candidate\|other`, `?store=chrome\|edge`, `__clickSiteAction()`, `__clickDarkToggle()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach, `?due=` and `__checkDue()` for the due list, `__checkQuick()` for pause and shortcut, `__checkWhen()`, `__checkTheme()` and `__checkColour()` for the menus and the way back to indigo); scan cost (`__run`) |
+| `fixture-accent`, `fixture-popup`, `fixture-perf` | Accent reaches `<html>` (Iona maroon, unknown host indigo, including its own hover surface and link colour on a real `<a>`); popup contrast/copy and the opt-in COURSE GRADES row (`await __probe()`, `?site=static\|granted\|hosted\|company\|candidate\|other`, `?store=chrome\|edge`, `__clickSiteAction()`, `__clickDarkToggle()`, `__clickGradesToggle()`, `?silent` and `__checkReach()` for a tab out of reach, `?due=` and `__checkDue()` for the due list, `__checkQuick()` for pause and shortcut, `__checkWhen()`, `__checkTheme()` and `__checkColour()` for the menus and the way back to indigo, `__checkElsewhere()` for settings changed while it is open); scan cost (`__run`) |
 
 - **Before/after comparisons:** `git show HEAD:src/content.js > test/.tmp-old-content.js`
   then `?impl=.tmp-old-content.js` (fouc, perf, gradebook); or

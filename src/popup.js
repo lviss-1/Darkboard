@@ -83,18 +83,22 @@ function renderSwitch() {
 function save(changes) {
   stored = { ...stored, ...changes };
   chrome.storage.local.set(changes);
-  renderSwitch();
-  renderColour();
+  render();
 }
 
 // A colour read off a logo nobody here has seen may be a poor choice, so the
 // panel that says a school is in beta can take it back.
-const foundColour = () => (school ? stored.schoolColours?.[school] : null);
+const foundColour = () => DarkboardSettings.foundColour(stored, school);
 
 function renderColour() {
   const found = foundColour();
   colourAction.hidden = !found?.hex;
   colourAction.textContent = found?.off ? 'USE YOUR SCHOOL’S COLOR' : 'USE INDIGO INSTEAD';
+}
+
+function render() {
+  renderSwitch();
+  renderColour();
 }
 
 colourAction.addEventListener('click', () => {
@@ -125,13 +129,26 @@ pauseAction.addEventListener('click', () => {
 
 // Storage that cannot be read leaves the default, which is what content.js
 // does with it too, so the popup still says what the page is doing.
-chrome.storage.local.get(DarkboardSettings.KEYS, (result) => {
-  stored = (!chrome.runtime.lastError && result) || {};
-  const change = DarkboardSettings.modeOf(stored) === 'system'
-    && DarkboardSettings.withSystem(stored, computerIsDark());
-  if (change) save(change);
-  else renderSwitch();
-  renderColour();
+function readSettings() {
+  chrome.storage.local.get(DarkboardSettings.keysFor(school), (result) => {
+    stored = (!chrome.runtime.lastError && result) || {};
+    const change = DarkboardSettings.modeOf(stored) === 'system'
+      && DarkboardSettings.withSystem(stored, computerIsDark());
+    if (change) save(change);
+    else render();
+  });
+}
+
+readSettings();
+
+// A page, the shortcut and the worker all write settings while the popup is
+// open. The paused sites are one list, saved whole, so pausing a school from an
+// old copy would undo what they wrote.
+chrome.storage.onChanged.addListener((changes, area) => {
+  const latest = area === 'local' && DarkboardSettings.withChanges(stored, changes, school);
+  if (!latest) return;
+  stored = latest;
+  render();
 });
 
 // ─── The keyboard shortcut ────────────────────────────────────────────────
@@ -331,7 +348,7 @@ async function enableSite(site) {
 
   if (granted) {
     school = site.url.hostname;
-    renderSwitch();
+    readSettings();
     renderSite({ kind: 'granted', url: site.url, origins }, 'Turned on in this tab. Something hard to read? Report it.');
   } else {
     renderSite(site, 'Chrome didn’t allow access, so nothing changed.');
@@ -353,7 +370,7 @@ async function removeSite(site) {
   }
 
   school = null;
-  renderSwitch();
+  render();
 
   setPills([]);
   showPanel({
@@ -368,8 +385,7 @@ resolveSite().then(async (site) => {
   const themed = site.kind === 'static' || site.kind === 'granted';
   site.school = themed && !isFilesHost(site.url.hostname) ? site.url.hostname : null;
   school = site.school;
-  renderSwitch();
-  renderColour();
+  readSettings();
   renderSite(site);
   showDue(site).catch(() => {});
   if (await isOutOfReach(site)) offerReload(site);

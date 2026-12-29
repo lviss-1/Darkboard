@@ -270,19 +270,15 @@ document.addEventListener('visibilitychange', lookAgain);
 if (systemTheme) systemTheme.addEventListener('change', () => follow(_stored));
 
 function init() {
-  chrome.storage.local.get(DarkboardSettings.KEYS, (result) => follow(result || {}));
+  chrome.storage.local.get(DarkboardSettings.keysFor(SITE), (result) => follow(result || {}));
 }
 
 // Every page follows the stored settings itself, whoever writes them. The
 // popup used to announce each change through the worker as well, and anything
 // else that set one would have had to do the same.
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local' || !DarkboardSettings.touches(changes)) return;
-  const stored = { ..._stored };
-  for (const key of DarkboardSettings.KEYS) {
-    if (key in changes) stored[key] = changes[key].newValue;
-  }
-  follow(stored);
+  const stored = area === 'local' && DarkboardSettings.withChanges(_stored, changes, SITE);
+  if (stored) follow(stored);
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

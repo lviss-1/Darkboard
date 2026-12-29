@@ -24,10 +24,13 @@ const DarkboardSettings = (() => {
   // around it is set to, which is dark because this theme set it.
   const SYSTEM_KEY = 'systemDark';
   const THEME_KEY = 'theme';
-  // By host: { src, hex, off }, where hex is null for a logo with no colour in
-  // it and off is the student preferring the plain indigo.
-  const COLOURS_KEY = 'schoolColours';
-  const KEYS = [DARK_KEY, PAUSED_KEY, SCHEDULE_KEY, HELD_KEY, SYSTEM_KEY, THEME_KEY, COLOURS_KEY];
+  const KEYS = [DARK_KEY, PAUSED_KEY, SCHEDULE_KEY, HELD_KEY, SYSTEM_KEY, THEME_KEY];
+  // { src, hex, off }, where hex is null for a logo with no colour in it and
+  // off is the student preferring the plain indigo. Each school has a key of
+  // its own because each writes its own: in one shared map, two schools opened
+  // together would each save it without the other's.
+  const colourKey = (site) => `schoolColour:${site}`;
+  const keysFor = (site) => (site ? [...KEYS, colourKey(site)] : KEYS);
 
   const THEMES = ['standard', 'black', 'soft'];
   const themeOf = (stored) => (THEMES.includes(stored?.[THEME_KEY]) ? stored[THEME_KEY] : 'standard');
@@ -38,8 +41,10 @@ const DarkboardSettings = (() => {
   // the clock was wrong.
   const LONGEST_HOLD_MS = 25 * 60 * 60 * 1000;
 
+  const foundColour = (stored, site) => stored?.[colourKey(site)] ?? null;
+
   function colourOf(stored, site) {
-    const found = stored?.[COLOURS_KEY]?.[site];
+    const found = foundColour(stored, site);
     return found && !found.off && /^#[0-9a-f]{6}$/i.test(found.hex) ? found.hex : null;
   }
 
@@ -140,8 +145,7 @@ const DarkboardSettings = (() => {
   }
 
   function withColour(stored, site, found) {
-    const all = stored?.[COLOURS_KEY] || {};
-    return { [COLOURS_KEY]: { ...all, [site]: { ...all[site], ...found } } };
+    return { [colourKey(site)]: { ...foundColour(stored, site), ...found } };
   }
 
   // The computer changed its theme, which ends whatever was held against it.
@@ -168,7 +172,7 @@ const DarkboardSettings = (() => {
       [HELD_KEY]: stored[HELD_KEY] ?? null,
       [SYSTEM_KEY]: stored[SYSTEM_KEY],
       [THEME_KEY]: themeOf(stored),
-      ...(hex ? { [COLOURS_KEY]: { [site]: { hex } } } : {}),
+      ...(hex ? { [colourKey(site)]: { hex } } : {}),
     });
   }
 
@@ -182,11 +186,17 @@ const DarkboardSettings = (() => {
     }
   }
 
-  const touches = (changes) => KEYS.some((key) => key in changes);
+  // What chrome.storage.onChanged says, taken into settings already read. Null
+  // when none of it is about this site.
+  function withChanges(stored, changes, site) {
+    const changed = keysFor(site).filter((key) => key in changes);
+    if (!changed.length) return null;
+    return { ...stored, ...Object.fromEntries(changed.map((key) => [key, changes[key].newValue])) };
+  }
 
   return {
-    KEYS, themeOf, colourOf, modeOf, hoursOf, nextChange, isHeld, isOn, isPaused, isDark,
-    withPause, withPausesWhere, withSchedule, withSystem, withColour, afterSwitch, afterShortcut, toMirror, fromMirror, touches,
+    KEYS, keysFor, themeOf, foundColour, colourOf, modeOf, hoursOf, nextChange, isHeld, isOn, isPaused, isDark,
+    withPause, withPausesWhere, withSchedule, withSystem, withColour, afterSwitch, afterShortcut, toMirror, fromMirror, withChanges,
   };
 })();
 

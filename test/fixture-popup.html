@@ -116,10 +116,7 @@
     // ?colour= is what was read off this school's logo, ?plain that the student
     // chose indigo over it.
     if (params.has('colour')) {
-      STORED.schoolColours = {
-        [new URL(TAB_URL).hostname]: { src: '/logo.png', hex: params.get('colour') || null, ...(params.has('plain') ? { off: true } : {}) },
-        'elsewhere.test': { src: '/x.png', hex: '#112233' },
-      };
+      STORED[`schoolColour:${new URL(TAB_URL).hostname}`] = { src: '/logo.png', hex: params.get('colour') || null, ...(params.has('plain') ? { off: true } : {}) };
     }
     // ?theme= is the one chosen.
     if (params.has('theme')) STORED.theme = params.get('theme');
@@ -147,6 +144,14 @@
         window.matchMedia = ((native) => (query) => (query.includes('prefers-color-scheme')
           ? { matches: ${COMPUTER_DARK}, addEventListener() {} } : native.call(window, query)))(window.matchMedia);
         window.__storageSets = [];
+        const live = ${JSON.stringify(STORED).replace(/</g, '\\u003c')};
+        const heard = [];
+        // As Chrome does it: everyone hears of a write, whoever made it.
+        window.__writtenElsewhere = (values) => {
+          const changes = Object.fromEntries(Object.entries(values).map(([k, newValue]) => [k, { oldValue: live[k], newValue }]));
+          Object.assign(live, values);
+          setTimeout(() => heard.forEach((fn) => fn(changes, 'local')), 0);
+        };
         window.__reloads = [];
         window.__opened = [];
         window.__pings = [];
@@ -181,12 +186,12 @@
           storage: {
             local: {
               get: (keys, cb) => {
-                const all = ${JSON.stringify(STORED)};
-                const out = Object.fromEntries([].concat(keys).filter((k) => k in all).map((k) => [k, all[k]]));
+                const out = Object.fromEntries([].concat(keys).filter((k) => k in live).map((k) => [k, live[k]]));
                 return cb ? cb(out) : Promise.resolve(out);
               },
-              set: (v) => { window.__storageSets.push(v); return Promise.resolve(); },
+              set: (v) => { window.__storageSets.push(v); window.__writtenElsewhere(v); return Promise.resolve(); },
             },
+            onChanged: { addListener: (fn) => heard.push(fn) },
             session: {
               get: (k) => Promise.resolve(k in window.__session ? { [k]: window.__session[k] } : {}),
               set: (v) => { Object.assign(window.__session, v); return Promise.resolve(); },
@@ -525,13 +530,45 @@
         win.__storageSets.length = 0;
         action.click();
         check('after a press', text(), WORDS[plain ? 0 : 1]);
-        const [{ schoolColours } = {}] = win.__storageSets;
-        check('written', schoolColours && [schoolColours[HOST], schoolColours['elsewhere.test'].hex], [{ src: '/logo.png', hex: params.get('colour'), off: !plain }, '#112233']);
+        check('written', win.__storageSets, [{ [`schoolColour:${HOST}`]: { src: '/logo.png', hex: params.get('colour'), off: !plain } }]);
         const style = win.getComputedStyle(action);
         const ratio = __contrast(style.color, win.getComputedStyle(doc.getElementById('sitePanel')).backgroundColor);
         if (ratio < 4.5) failures.push(`the link is ${ratio.toFixed(2)}:1`);
         if (action.getBoundingClientRect().height < 24) failures.push('the link is too short to press');
       }
+      return { failures };
+    };
+
+    // Settings changed by a page, the shortcut or the worker while the popup is
+    // open. For ?site=granted.
+    window.__checkElsewhere = async function () {
+      const doc = await window.__ready;
+      const win = doc.defaultView;
+      const settle = () => new Promise(r => setTimeout(r, 150));
+      await settle();
+      const failures = [];
+      const check = (what, got, want) => {
+        if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const HOST = new URL(TAB_URL).hostname;
+      const shown = (id) => { const el = doc.getElementById(id); return el.getClientRects().length ? el.textContent : null; };
+      const written = async (values) => { win.__writtenElsewhere(values); await settle(); };
+
+      check('no colour yet', shown('colourAction'), null);
+      await written({ [`schoolColour:${HOST}`]: { src: '/logo.png', hex: '#154733' } });
+      check('found while the popup is open', shown('colourAction'), 'USE INDIGO INSTEAD');
+
+      await written({ pausedSites: ['elsewhere.test'], theme: 'soft' });
+      check('the theme follows', doc.getElementById('themeSelect').value, 'soft');
+      win.__storageSets.length = 0;
+      doc.getElementById('pauseAction').click();
+      check('pausing here leaves the other school paused', win.__storageSets, [{ pausedSites: ['elsewhere.test', HOST] }]);
+      await written({ pausedSites: [] });
+      check('resumed from the keyboard', shown('pauseAction'), 'PAUSE THIS SITE');
+
+      doc.getElementById('siteAction').click();
+      await settle();
+      check('nothing left to press on a removed school', [shown('pauseAction'), shown('colourAction')], [null, null]);
       return { failures };
     };
 

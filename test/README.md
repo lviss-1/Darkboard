@@ -592,7 +592,10 @@ entirely.
 - `await __checkTheme()` for any `?theme=`: an unknown one reads as Standard, and
   no name is cut short in its menu;
 - `await __checkColour()` for `?colour=` and `?plain`: the way back to indigo, only
-  on a school whose logo had a colour.
+  on a school whose logo had a colour;
+- `await __checkElsewhere()` for `?site=granted`: what a page, the shortcut or the
+  worker writes while the popup is open shows in it, and is not undone by the
+  next thing pressed.
 
 **Pause and shortcut.** `await __checkQuick()` returns `{ failures: [] }` for any
 `?site=`, with `?paused`, `?darkOff` and `?noShortcut`. Pause shows only on a

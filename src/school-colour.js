@@ -65,8 +65,8 @@
     if (!img) return false;
 
     const src = nameOf(img.currentSrc);
-    const stored = await chrome.storage.local.get(['schoolColours']);
-    if (stored.schoolColours?.[site]?.src === src) return true;
+    const stored = await chrome.storage.local.get(DarkboardSettings.keysFor(site));
+    if (DarkboardSettings.foundColour(stored, site)?.src === src) return true;
 
     // Null is stored too: a logo with no colour in it is not worth reading
     // again on every page.

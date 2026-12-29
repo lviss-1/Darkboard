@@ -72,6 +72,7 @@
               win.eval(`DarkboardAccent.INSTITUTIONS[${JSON.stringify(location.hostname)}] = "#6f2c3e";`);
             }
           }
+          await load('../src/settings.js');
           await load('../src/content.js');
           await new Promise((r) => setTimeout(r, 250));
 

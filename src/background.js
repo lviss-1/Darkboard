@@ -3,12 +3,14 @@
  *
  * Responsibilities:
  *   1. Show how much is due on the toolbar button.
- *   2. Keep one runtime content-script registration in step with the schools
+ *   2. Switch dark mode when the keyboard shortcut is pressed.
+ *   3. Keep one runtime content-script registration in step with the schools
  *      the user has enabled from the popup or the welcome page.
  */
 
+import './settings.js';
 import { forgetDue, lastSchool, readDue, saveDue, touchesDue } from './due-store.js';
-import { COMPANY_HOSTS, HOSTED_PATTERN, isCompanyHost, patternFor, sitePatternsFrom } from './sites.js';
+import { COMPANY_HOSTS, HOSTED_PATTERN, covers, isCompanyHost, isFilesHost, patternFor, sitePatternsFrom } from './sites.js';
 
 // ─── The count on the toolbar button ──────────────────────────────────────
 // How much is due at the school the student was last at. It used to say ON,
@@ -160,6 +162,33 @@ async function injectIntoOpenTabs(patterns) {
     }
   }
 }
+
+// ─── The keyboard shortcut ────────────────────────────────────────────────
+// Null when the tab in front is not one DarkBoard themes. Its address is
+// only readable where access is held, which is every page this is about.
+async function schoolIn(tab) {
+  if (!tab?.url) return null;
+  const { hostname } = new URL(tab.url);
+  if (isCompanyHost(hostname) || isFilesHost(hostname)) return null;
+  const themed = [...staticMatches(), ...await grantedSitePatterns()];
+  return themed.some((pattern) => covers(pattern, hostname)) ? hostname : null;
+}
+
+async function pressShortcut(tab) {
+  const stored = await chrome.storage.local.get(DarkboardSettings.KEYS);
+  await chrome.storage.local.set(DarkboardSettings.afterShortcut(stored, await schoolIn(tab)));
+}
+
+// Each press waits for the one before it, or two quick ones would both read
+// the same settings and count as one.
+let lastPress = Promise.resolve();
+
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command !== 'toggle-dark-mode') return;
+  lastPress = lastPress
+    .then(() => pressShortcut(tab))
+    .catch((error) => console.error('DarkBoard: could not switch dark mode', error));
+});
 
 repaintBadge();
 syncSiteScripts();

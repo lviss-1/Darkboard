@@ -166,10 +166,8 @@ setDarkMode(_darkEnabled);
 // this origin had no tab open to hear about it. That costs a single frame of
 // the wrong theme on the next load, after which the mirror is rewritten and
 // every load thereafter is clean.
-const PREFERENCE_KEY = 'darkModeEnabled';
-
-// On unless switched off, so dark mode just works from the first install.
-const isOn = (stored) => stored !== false;
+const SITE = topHostname();
+let _stored = {};
 
 function applyPreference(enabled) {
   _darkEnabled = enabled;
@@ -192,14 +190,21 @@ function applyPreference(enabled) {
 }
 
 function init() {
-  chrome.storage.local.get(PREFERENCE_KEY, (result) => applyPreference(isOn(result[PREFERENCE_KEY])));
+  chrome.storage.local.get(DarkboardSettings.KEYS, (result) => {
+    _stored = result || {};
+    applyPreference(DarkboardSettings.isDark(_stored, SITE));
+  });
 }
 
 // Every page follows the stored value itself, whoever writes it. The popup
 // used to announce each change through the worker as well, and anything else
 // that set the preference would have had to do the same.
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && PREFERENCE_KEY in changes) applyPreference(isOn(changes[PREFERENCE_KEY].newValue));
+  if (area !== 'local' || !DarkboardSettings.touches(changes)) return;
+  for (const key of DarkboardSettings.KEYS) {
+    if (key in changes) _stored = { ..._stored, [key]: changes[key].newValue };
+  }
+  applyPreference(DarkboardSettings.isDark(_stored, SITE));
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

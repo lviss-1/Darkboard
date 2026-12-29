@@ -35,6 +35,10 @@ export const isCompanyHost = (hostname) => COMPANY_HOSTS.includes(hostname);
 
 export const isHostedSchool = (hostname) => covers(HOSTED_PATTERN, hostname) && !isCompanyHost(hostname);
 
+// Blackboard's file host. The manifest covers it for the frames schools embed,
+// and it is nobody's school.
+export const isFilesHost = (hostname) => covers('https://*.blackboardcdn.com/*', hostname);
+
 export function covers(pattern, hostname) {
   const host = /^https:\/\/([^/]+)\//.exec(pattern)?.[1];
   if (!host) return false;

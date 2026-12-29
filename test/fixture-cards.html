@@ -327,6 +327,7 @@
       document.body.appendChild(s);
     });
     window.__scriptReady = window.__cssReady
+      .then(() => load('../src/settings.js'))
       .then(() => load('../src/content.js'))
       .then(() => load('../src/due.js'))
       .then(() => {

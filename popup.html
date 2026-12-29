@@ -226,6 +226,40 @@
 
     .card.active .status-text { color: var(--c-on); }
 
+    /* ── Pause, and the shortcut ────────────────────────────── */
+    .quick-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 6px;
+    }
+
+    .quick-action {
+      min-height: 24px;
+      padding: 0;
+      border: 0;
+      background: none;
+      font: 500 11px 'DM Mono', monospace;
+      letter-spacing: 0.05em;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      white-space: nowrap;
+      color: var(--c-accent-light);
+      cursor: pointer;
+    }
+
+    .quick-action[hidden] { display: none; }
+
+    .quick-action:hover { color: var(--c-text); }
+
+    .quick-action:focus-visible {
+      outline: 2px solid var(--c-accent-light);
+      outline-offset: 2px;
+    }
+
+    /* Alone in the row when there is nothing to pause. */
+    #shortcutAction { margin-left: auto; }
+
     /* ── What is due ────────────────────────────────────────── */
     #dueSchool { overflow-wrap: anywhere; }
 
@@ -500,6 +534,10 @@
     <div class="status-row">
       <div class="status-dot"></div>
       <span class="status-text" id="statusText" aria-live="polite">INACTIVE</span>
+    </div>
+    <div class="quick-row">
+      <button class="quick-action" id="pauseAction" type="button" hidden></button>
+      <button class="quick-action" id="shortcutAction" type="button" hidden></button>
     </div>
   </div>
 

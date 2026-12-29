@@ -98,6 +98,14 @@
       company: ['https://*.blackboard.com/*'],
     }[SITE] || [];
     GRANTED.push('https://online.iona.edu/*');
+    // ?paused is dark mode paused on the active tab's site, ?darkOff the main
+    // switch off, ?noShortcut a shortcut Chrome left unset because another
+    // extension has it.
+    const STORED = {
+      lastSchool: LAST_SCHOOL,
+      darkModeEnabled: params.has('darkOff') ? false : undefined,
+      pausedSites: params.has('paused') ? [new URL(TAB_URL).hostname, 'elsewhere.test'] : undefined,
+    };
 
     // The stub has to answer everything popup.js touches at load: the
     // manifest's content_scripts[0].matches, chrome.tabs.query both with and
@@ -112,6 +120,7 @@
         window.__permissionCalls = [];
         window.__storageSets = [];
         window.__reloads = [];
+        window.__opened = [];
         window.__pings = [];
         window.__session = { 'due:online.iona.edu': ${JSON.stringify(REMEMBERED)} };
         window.__asked = [];
@@ -143,7 +152,11 @@
           },
           storage: {
             local: {
-              get: (k, cb) => { const all = { lastSchool: ${JSON.stringify(LAST_SCHOOL)} }; const out = k in all ? { [k]: all[k] } : {}; return cb ? cb(out) : Promise.resolve(out); },
+              get: (keys, cb) => {
+                const all = ${JSON.stringify(STORED)};
+                const out = Object.fromEntries([].concat(keys).filter((k) => k in all).map((k) => [k, all[k]]));
+                return cb ? cb(out) : Promise.resolve(out);
+              },
               set: (v) => { window.__storageSets.push(v); return Promise.resolve(); },
             },
             session: {
@@ -162,7 +175,14 @@
               window.__pings.push([id, message, options]);
               return ${SILENT} ? Promise.reject(new Error('Receiving end does not exist.')) : Promise.resolve({ ok: true });
             },
+            create: (options) => { window.__opened.push(options.url); return Promise.resolve(); },
             reload: (id) => { window.__reloads.push(id); return Promise.resolve(); },
+          },
+          commands: {
+            getAll: () => Promise.resolve([
+              { name: '_execute_action', shortcut: '' },
+              { name: 'toggle-dark-mode', shortcut: ${JSON.stringify(params.has('noShortcut') ? '' : 'Alt+Shift+D')} },
+            ]),
           },
           permissions: {
             contains: ({ origins }) => Promise.resolve(origins.every((asked) =>
@@ -289,6 +309,63 @@
           };
         })(),
       };
+    };
+
+    // Pausing this site, and the shortcut. For any ?site=, with ?paused,
+    // ?darkOff and ?noShortcut.
+    window.__checkQuick = async function () {
+      const doc = await window.__ready;
+      const win = doc.defaultView;
+      await new Promise(r => setTimeout(r, 150));
+      const failures = [];
+      const check = (what, got, want) => {
+        if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const el = (id) => doc.getElementById(id);
+      const text = (id) => (el(id) && el(id).getClientRects().length ? el(id).textContent.trim() : null);
+      if (!el('pauseAction')) return { failures: ['there is no pause button'] };
+      const HOST = new URL(TAB_URL).hostname;
+      const school = ['static', 'granted', 'hosted'].includes(SITE);
+      const on = !params.has('darkOff');
+      const state = () => [text('statusText'), text('pauseAction'), el('darkToggle').checked, el('mainCard').classList.contains('active')];
+      const ACTIVE = ['ACTIVE — BLACKBOARD TABS', school ? 'PAUSE THIS SITE' : null, true, true];
+      // The main switch is for every school, so a pause leaves it alone.
+      const PAUSED = ['PAUSED ON THIS SITE', 'RESUME THIS SITE', true, false];
+      const startsPaused = on && school && params.has('paused');
+
+      check('at first', state(), !on ? ['INACTIVE', null, false, false] : startsPaused ? PAUSED : ACTIVE);
+      if (on && school) {
+        const others = params.has('paused') ? ['elsewhere.test'] : [];
+        win.__storageSets.length = 0;
+        el('pauseAction').click();
+        check('after the first press', state(), startsPaused ? ACTIVE : PAUSED);
+        el('pauseAction').click();
+        check('after the second', state(), startsPaused ? PAUSED : ACTIVE);
+        const steps = [{ pausedSites: [...others, HOST] }, { pausedSites: others }];
+        check('written', win.__storageSets, startsPaused ? steps.reverse() : steps);
+      }
+
+      check('shortcut', text('shortcutAction'), params.has('noShortcut') ? 'SET SHORTCUT' : 'Alt+Shift+D');
+      check('says what it is', /shortcut/i.test(el('shortcutAction').getAttribute('aria-label') || el('shortcutAction').textContent), true);
+      el('shortcutAction').click();
+      check('opens where Chrome sets it', win.__opened, ['chrome://extensions/shortcuts']);
+
+      for (const id of ['pauseAction', 'shortcutAction']) {
+        if (text(id) === null) continue;
+        const style = win.getComputedStyle(el(id));
+        const ratio = __contrast(style.color, win.getComputedStyle(el('mainCard')).backgroundColor);
+        if (ratio < 4.5) failures.push(`${id} is ${ratio.toFixed(2)}:1`);
+        if (parseFloat(style.fontSize) < 11) failures.push(`${id} is ${style.fontSize}`);
+        const height = el(id).getBoundingClientRect().height;
+        if (height < 24) failures.push(`${id} is ${height}px tall, short of the 24 a target needs`);
+        if (height > 26) failures.push(`${id} wraps onto a second line`);
+      }
+      if (DUE === 'items') {
+        const bottom = Math.round(el('dueCard').getBoundingClientRect().bottom);
+        if (bottom > 600) failures.push(`what is due ends ${bottom}px down, past the 600 Chrome shows`);
+      }
+      check('sideways scroll', doc.documentElement.scrollWidth > win.innerWidth, false);
+      return { failures };
     };
 
     // The due list, for whichever ?due= the page was opened with.
@@ -436,6 +513,8 @@
       return {
         calls: doc.defaultView.__permissionCalls,
         reloads: doc.defaultView.__reloads,
+        sets: doc.defaultView.__storageSets,
+        canPause: !doc.getElementById('pauseAction').hidden,
         title: doc.getElementById('siteTitle').textContent,
         detail: doc.getElementById('siteDetail').textContent,
         actionHidden: doc.getElementById('siteAction').hidden,

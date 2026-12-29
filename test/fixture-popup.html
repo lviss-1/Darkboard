@@ -27,7 +27,12 @@
     //   candidate  another school's Blackboard, not enabled; the enable button
     //   other      not Blackboard at all; the scope note
     // ?offscope is kept as the old spelling of ?site=other.
+    // ?silent is a tab whose page has no live DarkBoard in it: open since
+    // before an update, or one that refused injection. ?loading is the same
+    // tab still loading, which is silent only because it is early.
     const params = new URLSearchParams(location.search);
+    const SILENT = params.has('silent') || params.has('loading');
+    const STATUS = params.has('loading') ? 'loading' : 'complete';
     const SITE = params.get('site') || (params.has('offscope') ? 'other' : 'static');
     const NO_ID = params.has('noid');
     const TAB_URL = {
@@ -49,6 +54,8 @@
       <script>
         window.__permissionCalls = [];
         window.__storageSets = [];
+        window.__reloads = [];
+        window.__pings = [];
         window.chrome = {
           runtime: {
             getManifest: () => ({
@@ -68,9 +75,14 @@
           tabs: {
             query: (q, cb) => {
               const hit = !q.url || ${JSON.stringify(SITE)} === 'static';
-              const tabs = hit ? [{ id: 1, url: ${JSON.stringify(TAB_URL)} }] : [];
+              const tabs = hit ? [{ id: 1, url: ${JSON.stringify(TAB_URL)}, status: ${JSON.stringify(STATUS)} }] : [];
               return cb ? cb(tabs) : Promise.resolve(tabs);
             },
+            sendMessage: (id, message, options) => {
+              window.__pings.push([id, message, options]);
+              return ${SILENT} ? Promise.reject(new Error('Receiving end does not exist.')) : Promise.resolve({ ok: true });
+            },
+            reload: (id) => { window.__reloads.push(id); return Promise.resolve(); },
           },
           permissions: {
             contains: () => Promise.resolve(${JSON.stringify(SITE)} === 'granted'),
@@ -204,6 +216,31 @@
       return { checked: doc.getElementById('gradesToggle').checked, sets: doc.defaultView.__storageSets };
     };
 
+    // What the popup says about a tab DarkBoard cannot reach, for whichever
+    // ?site and ?silent / ?loading the page was opened with.
+    window.__checkReach = async function () {
+      const doc = await window.__ready;
+      await new Promise(r => setTimeout(r, 100));
+      const failures = [];
+      const offersReload = () => !doc.getElementById('sitePanel').hidden
+        && !doc.getElementById('siteAction').hidden
+        && doc.getElementById('siteAction').textContent === 'RELOAD THIS TAB';
+      const offered = offersReload();
+      const themed = SITE === 'static' || SITE === 'granted';
+      const wanted = themed && SILENT && STATUS === 'complete';
+      if (offered !== wanted) failures.push(`reload offered: ${offered}, expected ${wanted}`);
+      if (!themed && doc.defaultView.__pings.length) failures.push('messaged a tab DarkBoard does not theme');
+      if (wanted) {
+        const detail = doc.getElementById('siteDetail').textContent;
+        if (!/save/i.test(detail)) failures.push('does not warn about unsaved work: ' + detail);
+        if (doc.defaultView.__reloads.length) failures.push('reloaded without being asked');
+        const { reloads } = await __clickSiteAction();
+        if (JSON.stringify(reloads) !== '[1]') failures.push('reloads after the click: ' + JSON.stringify(reloads));
+        if (offersReload()) failures.push('still offering to reload after the click');
+      }
+      return { failures };
+    };
+
     // Clicks the site panel's button and reports what the popup asked Chrome
     // for and what it shows afterwards. The stub grants and removes every time.
     window.__clickSiteAction = async function () {
@@ -212,6 +249,7 @@
       await new Promise(r => setTimeout(r, 50));
       return {
         calls: doc.defaultView.__permissionCalls,
+        reloads: doc.defaultView.__reloads,
         title: doc.getElementById('siteTitle').textContent,
         detail: doc.getElementById('siteDetail').textContent,
         actionHidden: doc.getElementById('siteAction').hidden,

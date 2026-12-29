@@ -21,13 +21,17 @@
       document.head.appendChild(link);
     });
 
-    // Browsers pause requestAnimationFrame in a hidden tab and the grade
-    // observer debounces through it, so without this nothing gets stamped.
+    // Both observers debounce through requestAnimationFrame, which a hidden tab
+    // pauses. An occluded pane reports document.hidden false and still never
+    // runs a frame, so a timer races every frame and the first one wins.
     (function () {
       const native = window.requestAnimationFrame.bind(window);
       window.requestAnimationFrame = function (fn) {
-        if (document.hidden) return setTimeout(() => fn(performance.now()), 0);
-        return native(fn);
+        let ran = false;
+        const once = (t) => { if (!ran) { ran = true; fn(t); } };
+        native(once);
+        setTimeout(() => once(performance.now()), 50);
+        return 0;
       };
     })();
   </script>
@@ -72,13 +76,34 @@
     <span id="r-duedate">due Fri 12/5</span>
   </div>
 
-  <!-- Outside every known grade container. This is stamped now: scanning is no
-       longer gated on container class names, because guessing those wrong is
-       what silently killed the feature on the real gradebook. The anchored
-       pattern and the keyword guards above are what hold back false positives,
-       and the rejection cases prove they still do. -->
+  <!-- Off a /grades path and outside every known grade container, which is where
+       course content lives. Only a value that names itself as a grade counts:
+       a syllabus table of weights is the same text as a column of grades. -->
   <div id="outside-any-root">
     <span id="o-score">47 / 50</span>
+    <table><tr><td id="o-weight">20%</td></tr></table>
+    <span id="o-weight-labelled">Homework: 20%</span>
+    <span id="o-grade-weight">Grade weight: 20%</span>
+    <span id="o-labelled">Score: 42 / 50</span>
+    <span id="o-final">Final grade: 95%</span>
+  </div>
+
+  <!-- Answers to a test question. Inside a gradebook container on purpose:
+       colouring one reads as a hint wherever the test is opened from. -->
+  <div class="gradebook-table">
+    <label id="a-label"><input type="radio" name="q1" />95%</label>
+    <div><input type="radio" name="q1" id="q1b" /><div><span id="a-beside">75%</span></div></div>
+    <div role="radio" id="a-role">85%</div>
+    <div role="listbox"><div role="option" id="a-option">65%</div></div>
+    <label id="a-check"><input type="checkbox" />55%</label>
+  </div>
+
+  <!-- What a student is writing. Wrapping it puts our markup in their
+       submission and throws the caret out of the text. -->
+  <div class="gradebook-table">
+    <div id="e-editor" contenteditable="true"><p>45/50</p></div>
+    <div id="e-plaintext" contenteditable="plaintext-only">Score: 45/50</div>
+    <div id="e-textbox" role="textbox"><span>45/50</span></div>
   </div>
 
   <script>
@@ -114,9 +139,58 @@
       };
     };
 
+    // id → the status it must carry, or null for text that is not a grade.
+    const EXPECTED = {
+      'g-good': 'good', 'g-fair': 'fair', 'g-average': 'average', 'g-poor': 'poor',
+      'g-percent': 'fair', 'g-ambiguous': 'good', 'g-cell': 'good',
+      's-grade': 'good', 's-date': null,
+      'r-attempt': null, 'r-attempt-labelled': null, 'r-question': null, 'r-page': null,
+      'r-progress': null, 'r-progress-labelled': null, 'r-duedate': null,
+      'o-score': null, 'o-weight': null, 'o-weight-labelled': null, 'o-grade-weight': null,
+      'o-labelled': 'fair', 'o-final': 'good',
+      'a-label': null, 'a-beside': null, 'a-role': null, 'a-option': null, 'a-check': null,
+      'e-editor': null, 'e-plaintext': null, 'e-textbox': null,
+    };
+
+    const settle = () => new Promise((r) => setTimeout(r, 200));
+
+    // Types into the editor the way a student does and reports what became of
+    // the text and the caret.
+    window.__typeInEditor = async function (text = '46/50') {
+      await __scriptReady;
+      await settle();
+      const editor = document.getElementById('e-editor');
+      const p = document.createElement('p');
+      editor.replaceChildren(p);
+      const node = document.createTextNode(text);
+      p.appendChild(node);
+      editor.focus();
+      const selection = getSelection();
+      selection.collapse(node, text.length);
+      await settle();
+      return {
+        html: editor.innerHTML,
+        caretKept: selection.anchorNode === node && selection.anchorOffset === text.length,
+      };
+    };
+
+    window.__check = async function () {
+      await __scriptReady;
+      await settle();
+      const failures = [];
+      for (const [id, want] of Object.entries(EXPECTED)) {
+        const got = __probe(id).status;
+        if (got !== want) failures.push(`${id}: ${got}, expected ${want}`);
+      }
+      const typed = await __typeInEditor();
+      if (typed.html !== '<p>46/50</p>') failures.push('editor content became ' + typed.html);
+      if (!typed.caretKept) failures.push('the caret left the text being typed');
+      return { failures };
+    };
+
     window.__scriptReady = new Promise((resolve) => {
       const s = document.createElement('script');
-      s.src = '../src/content.js?cb=' + Date.now();
+      s.src = (new URLSearchParams(location.search).get('impl') || '../src/content.js') + '?cb=' + Date.now();
       s.onload = resolve;
       document.body.appendChild(s);
     });

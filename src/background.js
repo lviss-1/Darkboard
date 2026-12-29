@@ -112,12 +112,14 @@ function syncSiteScripts() {
   return siteSync;
 }
 
-// A registration only applies from the next navigation, so a school enabled
-// with its tab already open would stay light until the user reloaded.
+// A registration only applies from the next navigation, and the manifest's own
+// scripts only to pages loaded after the install, so a tab that was already
+// open would stay light until the user reloaded.
 // Injecting into the open tabs instead of reloading them means an unsaved
 // discussion post or half-written submission in another tab of that school
 // survives being enabled. Nothing is injected there yet, because the origin
-// was not covered a moment ago, so this is not a second evaluation.
+// was not covered a moment ago, so this is not a second evaluation. After an
+// update that is no longer true: see onInstalled.
 async function injectIntoOpenTabs(patterns) {
   if (patterns.length === 0) return;
   const base = manifestScript();
@@ -177,11 +179,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   sendResponse({ ok: true });
 });
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(({ reason }) => {
   chrome.storage.local.get('darkModeEnabled', (result) => {
     if (result.darkModeEnabled === undefined) {
       chrome.storage.local.set({ darkModeEnabled: true });
     }
   });
   restoreBadge();
+
+  // Only a first install. After an update, open tabs still run the previous
+  // version's scripts, cut off from this worker but not from the page, and a
+  // second copy would fight the first over it. The popup offers those tabs a
+  // reload instead, because only the student knows what is unsaved in them.
+  if (reason === 'install') {
+    injectIntoOpenTabs(staticMatches())
+      .catch((error) => console.error('DarkBoard: could not theme the open tabs', error));
+  }
 });

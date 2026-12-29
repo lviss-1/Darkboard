@@ -25,7 +25,7 @@
     //
     // Each scenario runs in its own iframe: content.js declares consts at top
     // level and throws on a second evaluation in the same scope.
-    function scenario({ registerHost, omitAccentModule }) {
+    function scenario({ registerHost, registerTop, omitAccentModule }) {
       return new Promise((resolve) => {
         const frame = document.createElement('iframe');
         frame.style.cssText = 'width:260px;height:70px;border:1px solid #ccc';
@@ -65,6 +65,11 @@
             // onto undefined and tested the fallback path twice.
             if (registerHost) {
               win.eval('DarkboardAccent.INSTITUTIONS[location.hostname] = "#6f2c3e";');
+            }
+            // The frame is about:blank and has no hostname of its own, like a
+            // blackboardcdn.com frame has none that is in the map.
+            if (registerTop) {
+              win.eval(`DarkboardAccent.INSTITUTIONS[${JSON.stringify(location.hostname)}] = "#6f2c3e";`);
             }
           }
           await load('../src/content.js');
@@ -158,6 +163,15 @@
       }
       if (!other.gated) failures.push('unknown host: the gate did not go on');
       other.cleanup();
+
+      // Content Blackboard serves from its CDN inside a school's page. The
+      // frame's own host belongs to no school; the page around it does.
+      const embedded = await scenario({ registerTop: true });
+      results.embeddedFrame = embedded.inlineAccent;
+      if (embedded.inlineAccent !== '#6f2c3e') {
+        failures.push('embedded frame: accent is "' + embedded.inlineAccent + '", expected the page\'s #6f2c3e');
+      }
+      embedded.cleanup();
 
       // 3. accent.js missing entirely. content.js must not throw — it runs at
       //    document_start and taking it down takes the whole theme with it.

@@ -54,12 +54,14 @@ export function covers(pattern, hostname) {
  *
  * HOSTED_PATTERN is the one wildcard accepted. chrome://extensions lets a user
  * grant others, up to every site there is, and that is access, not a request
- * to theme them.
+ * to theme them. It can also grant a company host by name, and the popup, which
+ * does not take those for a school, would offer no way to turn it off again.
  */
 export function sitePatternsFrom(origins, staticPatterns) {
   return origins.filter((origin) => {
     if (origin === HOSTED_PATTERN) return true;
     const host = HOST_PATTERN.exec(origin)?.[1];
-    return Boolean(host) && !staticPatterns.some((pattern) => covers(pattern, host));
+    return Boolean(host) && !isCompanyHost(host)
+      && !staticPatterns.some((pattern) => covers(pattern, host));
   });
 }

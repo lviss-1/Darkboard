@@ -949,9 +949,9 @@ node test/sites.test.mjs
 ```
 
 Which granted origins `src/sites.js` lets DarkBoard theme: one school, every
-blackboard.com school, neither lookalike domains nor the company's own sites,
-never an origin the manifest already injects, and never "all sites", which
-chrome://extensions lets a user grant.
+blackboard.com school, neither lookalike domains nor the company's own sites
+(even granted by name), never an origin the manifest already injects, and never
+"all sites", which chrome://extensions lets a user grant.
 
 ## What only the installed extension proves
 

@@ -170,8 +170,8 @@ schools; nothing is kept in storage.
   chrome://extensions lets a user grant every site there is, and that is not
   a request to theme the web.
 - **`COMPANY_HOSTS`** (docs, support, www…) sit under the wildcard and are not
-  schools: excluded from the registration and from injection, and the popup
-  calls them "not Blackboard".
+  schools: excluded from the registration and from injection, however they
+  were granted, and the popup calls them "not Blackboard".
 - **`activeTab`, not `tabs`.** It gives the popup the address of the tab it was
   opened on, without the "Read your browsing history" warning. The worker's
   `tabs.query({ url })` runs on host permissions.

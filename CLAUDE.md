@@ -111,8 +111,9 @@ none of `DATE_WORDS` / `COUNTER_WORDS` / `PROGRESS_WORDS`.
   `45/50` in an editor put our markup in the submission.
 - **Split values.** Numeric fragments escalate up to 3 ancestors with ≤4
   children to catch `<span>7.5</span> / <span>10</span>`, stopping at
-  `STRUCTURE` (rows, tables, lists, `body`) and at anything already holding a
-  pill.
+  `STRUCTURE` (rows, tables, lists, `body`) and at anything holding something
+  `UNMOVABLE`: a pill, a card, or any field or iframe, because wrapping a box
+  moves what is in it, which blurs a field and reloads an iframe.
 - Status thresholds: ≥90 `good`, ≥80 `fair`, ≥70 `average`, else `poor`,
   stamped as `data-grade-status`.
 - Inline hosts (`INLINE_HOSTS`) get `.darkboard-pill` directly

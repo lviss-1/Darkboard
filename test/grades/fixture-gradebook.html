@@ -196,6 +196,34 @@
         check(`${name}: children`, kids.includes('SPAN'), false);
       }
 
+      // A split score sharing its box with a field. Wrapping the box would move
+      // the field, which blurs it, and reloads an editor that is an iframe.
+      const score = '<span>45</span>/<span>50</span>';
+      const fields = {
+        contenteditable: '<div contenteditable="true"></div>',
+        textbox: '<div role="textbox" tabindex="0"></div>',
+        textarea: '<textarea></textarea>',
+        input: '<input type="text">',
+        iframe: '<iframe srcdoc="<body contenteditable>"></iframe>',
+      };
+      for (const [name, html] of Object.entries(fields)) {
+        await draw('');
+        const box = document.createElement('div');
+        box.innerHTML = html + score;
+        bench.appendChild(box);
+        const field = box.firstElementChild;
+        field.focus();
+        const focused = document.activeElement === field;
+        await settle();
+        check(`${name} beside a split score: focused, still focused, still in place`,
+          [focused, document.activeElement === field, field.parentNode === box], [true, true, true]);
+      }
+
+      // A hidden input is not a field anyone types in, and frameworks leave
+      // them everywhere; it must not cost the score its pill.
+      await draw(`<div><input type="hidden">${score}</div>`);
+      check('split score beside a hidden input', pills().map((p) => p.dataset.gradeStatus), ['good']);
+
       // Off means the page as Blackboard drew it.
       const original = '<div role="cell">9 / 10</div><span class="own">80%</span><b>75%</b>'
         + '<div role="cell"><span>8</span> / <span>10</span></div>';

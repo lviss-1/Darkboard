@@ -743,6 +743,8 @@ builds its own markup in `#bench` and checks that a pill:
   split hosts, and hands Blackboard back the text node it drew;
 - is drawn once per value, however often the page is rescanned;
 - never comes between a row and its cells or a list and its items;
+- never wraps a box that also holds a field or an iframe, which would blur the
+  one and reload the other (a hidden input does not count);
 - is gone, markup identical to before, when dark mode goes off;
 - appears when the address becomes `/grades` after the page was drawn, and
   survives the address changing away.

@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<!-- The page a first install opens. Re-rendered through srcdoc with a chrome
+     stub ahead of it, for the reasons given in fixture-popup.html.
+
+     ?held    the blackboard.com permission is already granted.
+     ?refuse  Chrome's prompt is answered with no.
+     ?throw   the request itself fails.
+     ?width=  the page's width in CSS pixels (default 1000). -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Darkboard fixture — welcome page</title>
+  <script>document.write('<script src="contrast.js?cb=' + Date.now() + '"><\/script>');</script>
+</head>
+<body style="margin: 0">
+  <iframe id="page" height="1100" style="border: 0"></iframe>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const page = document.getElementById('page');
+    page.width = params.get('width') || 1000;
+
+    const STUB = `<base href="../">
+      <script>
+        window.__calls = [];
+        window.chrome = {
+          permissions: {
+            contains: (p) => { window.__calls.push(['contains', p.origins]); return Promise.resolve(${params.has('held')}); },
+            request: (p) => {
+              window.__calls.push(['request', p.origins, navigator.userActivation.isActive]);
+              return ${params.has('throw')} ? Promise.reject(new Error('gone')) : Promise.resolve(${!params.has('refuse')});
+            },
+          },
+        };
+      <\/script>`;
+
+    window.__ready = (async () => {
+      const html = await fetch('../welcome.html?cb=' + Date.now()).then((r) => (r.ok ? r.text() : Promise.reject(new Error('welcome.html: ' + r.status))));
+      await new Promise((resolve) => {
+        page.addEventListener('load', resolve, { once: true });
+        page.srcdoc = html.replace('<head>', '<head>' + STUB);
+      });
+      await page.contentDocument.fonts.ready;
+      await new Promise((r) => setTimeout(r, 150));
+      return page.contentDocument;
+    })();
+
+    // Contrast read halfway through the bar darkening belongs to neither state.
+    const settle = async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      await Promise.all(page.contentDocument.getAnimations().map((a) => a.finished));
+    };
+
+    window.__probe = async function () {
+      const doc = await __ready;
+      await settle();
+      const win = doc.defaultView;
+      const failures = [];
+      const check = (what, got, want) => {
+        if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const style = (el) => win.getComputedStyle(el);
+      const surfaceOf = (el) => {
+        for (let n = el; n; n = n.parentElement) {
+          const bg = style(n).backgroundColor;
+          if (bg !== 'rgba(0, 0, 0, 0)') return bg;
+        }
+        return 'rgb(255, 255, 255)';
+      };
+      const visible = (el) => el.getClientRects().length > 0;
+      const readable = (when) => {
+        for (const el of doc.querySelectorAll('body *')) {
+          if (!visible(el) || ['SCRIPT', 'STYLE'].includes(el.tagName)) continue;
+          if (![...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) continue;
+          const ratio = __contrast(style(el).color, surfaceOf(el));
+          const label = `${when}: "${el.textContent.trim().slice(0, 32)}"`;
+          if (ratio < 4.5) failures.push(`${label} is ${ratio.toFixed(2)}:1`);
+          if (parseFloat(style(el).fontSize) < 14) failures.push(`${label} is ${style(el).fontSize}`);
+        }
+      };
+
+      const hosted = doc.getElementById('hosted');
+      const action = doc.getElementById('hostedAction');
+      const status = doc.getElementById('hostedStatus');
+      const bar = hosted.querySelector('.address');
+      const isLight = () => { const [r, g, b] = style(bar).backgroundColor.match(/\d+/g).map(Number); return r + g + b > 600; };
+
+      check('title', doc.title, 'Welcome to DarkBoard');
+      check('one h1', doc.querySelectorAll('h1').length, 1);
+      check('language', doc.documentElement.lang, 'en');
+      check('sideways scroll', doc.documentElement.scrollWidth > win.innerWidth, false);
+      check('says beta before the button is used', /\bbeta\b/i.test(hosted.textContent), true);
+      check('no emoji', /\p{Extended_Pictographic}/u.test(doc.body.textContent), false);
+      check('status is announced', status.getAttribute('aria-live'), 'polite');
+      check('button edge', __contrast(style(action).borderTopColor, surfaceOf(action.parentElement)) >= 3, true);
+
+      const started = params.has('held');
+      check('address bar is lit until the school is on', isLight(), !started);
+      check('button offered', visible(action), !started);
+      readable('at first');
+
+      if (started) {
+        check('asked Chrome for nothing', win.__calls.filter(([how]) => how === 'request'), []);
+        return { failures };
+      }
+
+      action.click();
+      await settle();
+      const requests = win.__calls.filter(([how]) => how === 'request');
+      check('requested', requests.map(([, origins]) => origins), [['https://*.blackboard.com/*']]);
+      const refused = params.has('refuse') || params.has('throw');
+      check('address bar after answering', isLight(), refused);
+      // Refused is not final: the button stays, and the text says what else works.
+      check('button after answering', [visible(action), action.disabled], [refused, false]);
+      check('status after answering', refused ? /nothing changed/i.test(status.textContent) : /^On\b/.test(status.textContent.trim()), true);
+      check('focus is not lost with the button', refused || doc.activeElement === status, true);
+      readable('after answering');
+      return { failures };
+    };
+  </script>
+</body>
+</html>

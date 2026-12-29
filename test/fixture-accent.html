@@ -34,7 +34,7 @@
         const doc = frame.contentDocument;
 
         win.chrome = {
-          storage: { local: { get: (_k, cb) => setTimeout(() => cb({ darkModeEnabled: true }), 0), set() {} } },
+          storage: { local: { get: (_k, cb) => setTimeout(() => cb({ darkModeEnabled: true }), 0), set() {} }, onChanged: { addListener() {} } },
           runtime: { onMessage: { addListener() {} } },
         };
 

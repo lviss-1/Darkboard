@@ -78,15 +78,15 @@
     window.__nodeCount = app.querySelectorAll('*').length;
 
     (function () {
-      const listeners = [];
       window.chrome = {
         storage: {
           local: {
             get(_key, cb) { setTimeout(() => cb({ darkModeEnabled: true }), 0); },
             set() {},
           },
+          onChanged: { addListener() {} },
         },
-        runtime: { onMessage: { addListener(fn) { listeners.push(fn); } } },
+        runtime: { onMessage: { addListener() {} } },
       };
     })();
 

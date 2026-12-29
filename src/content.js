@@ -9,7 +9,7 @@
  *   2. Read chrome.storage for the authoritative value and correct the gate
  *      if the mirror was stale.
  *   3. Start the DOM-mutating enhancements only when dark mode is actually on.
- *   4. Listen for toggle messages relayed by background.js (cross-tab sync).
+ *   4. Follow chrome.storage, so every tab hears a change whoever made it.
  *   5. Observe <html> attribute changes to keep the toggle in sync
  *      if another script removes our attribute.
  */
@@ -69,10 +69,10 @@ const DOT_MARK = 'data-darkboard-dot';
 // removes the element.
 const PILL_MARK = 'data-darkboard-pill';
 
-// Kept in sync by init() and the message listener so the observers can
-// read it synchronously without an async storage round-trip. Seeded from the
-// mirror below before either of those runs, so it is never wrong for longer
-// than one storage round-trip and never merely assumed to be false.
+// Kept in sync by applyPreference() so the observers can read it synchronously
+// without an async storage round-trip. Seeded from the mirror below before that
+// runs, so it is never wrong for longer than one storage round-trip and never
+// merely assumed to be false.
 let _darkEnabled = false;
 
 let streamObserver = null;
@@ -166,50 +166,21 @@ setDarkMode(_darkEnabled);
 // this origin had no tab open to hear about it. That costs a single frame of
 // the wrong theme on the next load, after which the mirror is rewritten and
 // every load thereafter is clean.
-function init() {
-  chrome.storage.local.get('darkModeEnabled', (result) => {
-    // Default to TRUE on first install — users expect dark mode to just work
-    const enabled = result.darkModeEnabled !== false;
-    writeMirror(enabled);
+const PREFERENCE_KEY = 'darkModeEnabled';
 
-    if (enabled !== _darkEnabled) {
-      _darkEnabled = enabled;
-      if (enabled) {
-        setDarkMode(true);
-      } else {
-        // Same ordering as the message listener below, and for the same
-        // reason: the inline overrides carry !important and are not gated by
-        // the attribute, so they have to go first. Nothing has started this
-        // early, which makes it a no-op today — but writing it the other way
-        // round would leave a trap for whoever changes the timing later.
-        stopEnhancements();
-        setDarkMode(false);
-      }
-    }
+// On unless switched off, so dark mode just works from the first install.
+const isOn = (stored) => stored !== false;
 
+function applyPreference(enabled) {
+  _darkEnabled = enabled;
+  // This origin's localStorage is out of reach for the popup and the worker,
+  // so the mirror can only be written from here.
+  writeMirror(enabled);
+
+  if (enabled) {
+    setDarkMode(true);
     // The storage read can resolve either side of DOMContentLoaded, so the
     // enhancements are deferred rather than assuming <body> exists yet.
-    if (enabled) whenDomReady(startEnhancements);
-  });
-}
-
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  // The popup asking whether this page still has a live DarkBoard in it.
-  if (message.type === 'DARKBOARD_PING') {
-    sendResponse({ ok: true });
-    return;
-  }
-
-  if (message.type !== 'BB_DARK_MODE_TOGGLE') return;
-
-  _darkEnabled = message.enabled;
-  // Keeps the next load's first frame correct. This is the only place the
-  // mirror can be written from when the user acts: popup.js runs on the
-  // extension origin, not Blackboard's, so it cannot reach this localStorage.
-  writeMirror(message.enabled);
-
-  if (message.enabled) {
-    setDarkMode(true);
     whenDomReady(startEnhancements);
   } else {
     // Order matters: our inline overrides carry !important and are NOT gated
@@ -218,6 +189,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     stopEnhancements();
     setDarkMode(false);
   }
+}
+
+function init() {
+  chrome.storage.local.get(PREFERENCE_KEY, (result) => applyPreference(isOn(result[PREFERENCE_KEY])));
+}
+
+// Every page follows the stored value itself, whoever writes it. The popup
+// used to announce each change through the worker as well, and anything else
+// that set the preference would have had to do the same.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && PREFERENCE_KEY in changes) applyPreference(isOn(changes[PREFERENCE_KEY].newValue));
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // The popup asking whether this page still has a live DarkBoard in it.
+  if (message.type === 'DARKBOARD_PING') sendResponse({ ok: true });
 });
 
 // ─── Step 3: Guard against Blackboard's own JS removing our attribute ─────

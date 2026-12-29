@@ -24,6 +24,10 @@
     // what to show under the toggle:
     //   static     an Iona page the manifest covers (the default)
     //   granted    another school the user has enabled; beta panel + remove
+    //   hosted     a blackboard.com school, enabled with all the others by the
+    //              welcome page's button
+    //   company    docs.blackboard.com, which that grant covers and which is
+    //              not a school
     //   candidate  another school's Blackboard, not enabled; the enable button
     //   other      not Blackboard at all; the scope note
     // ?offscope is kept as the old spelling of ?site=other.
@@ -35,12 +39,27 @@
     const STATUS = params.has('loading') ? 'loading' : 'complete';
     const SITE = params.get('site') || (params.has('offscope') ? 'other' : 'static');
     const NO_ID = params.has('noid');
+    // Which store installed it. The store writes update_url into the manifest;
+    // an unpacked build has none.
+    const UPDATE_URL = {
+      chrome: 'https://clients2.google.com/service/update2/crx',
+      edge: 'https://edge.microsoft.com/extensionwebstorebase/v1/crx',
+    }[params.get('store')];
     const TAB_URL = {
       static: 'https://online.iona.edu/ultra/stream',
       granted: 'https://learn.example.edu/ultra/stream',
+      hosted: 'https://school.blackboard.com/ultra/stream',
+      company: 'https://docs.blackboard.com/ultra/guide',
       candidate: 'https://learn.example.edu/ultra/course',
       other: 'https://example.com/',
     }[SITE];
+    // What Chrome has granted. contains() is answered the way Chrome does: a
+    // wildcard grant covers a question about one host under it.
+    const GRANTED = {
+      granted: ['https://learn.example.edu/*'],
+      hosted: ['https://*.blackboard.com/*'],
+      company: ['https://*.blackboard.com/*'],
+    }[SITE] || [];
 
     // The stub has to answer everything popup.js touches at load: the
     // manifest's content_scripts[0].matches, chrome.tabs.query both with and
@@ -61,8 +80,8 @@
             getManifest: () => ({
               version: '0.0.0',
               content_scripts: [{ matches: ['https://online.iona.edu/*'] }],
+              update_url: ${JSON.stringify(UPDATE_URL)},
             }),
-            sendMessage: () => Promise.resolve(),
             lastError: undefined,
             // ?noid drops the runtime id, which is what an unpacked build
             // looks like. Nothing in the popup reads it any more — that is the
@@ -85,7 +104,9 @@
             reload: (id) => { window.__reloads.push(id); return Promise.resolve(); },
           },
           permissions: {
-            contains: () => Promise.resolve(${JSON.stringify(SITE)} === 'granted'),
+            contains: ({ origins }) => Promise.resolve(origins.every((asked) =>
+              ${JSON.stringify(GRANTED)}.some((held) => held === asked
+                || (held.includes('*.') && new URL(asked.replace('*.', 'any.')).hostname.endsWith(held.slice(9, -2)))))),
             request: (p) => { window.__permissionCalls.push(['request', p]); return Promise.resolve(true); },
             remove: (p) => { window.__permissionCalls.push(['remove', p]); return Promise.resolve(true); },
           },
@@ -209,6 +230,20 @@
       };
     };
 
+    // Flips the dark mode switch. Writing the preference is the whole of the
+    // popup's job, and the stub has no runtime.sendMessage: a popup that also
+    // announced the change would throw here and apply it twice in a real tab.
+    window.__clickDarkToggle = async function () {
+      const doc = await window.__ready;
+      const before = doc.defaultView.__storageSets.length;
+      doc.getElementById('darkToggle').click();
+      return {
+        checked: doc.getElementById('darkToggle').checked,
+        sets: doc.defaultView.__storageSets.slice(before),
+        status: doc.getElementById('statusText').textContent,
+      };
+    };
+
     // Flips the course-grades switch and reports what was written to storage.
     window.__clickGradesToggle = async function () {
       const doc = await window.__ready;
@@ -226,7 +261,7 @@
         && !doc.getElementById('siteAction').hidden
         && doc.getElementById('siteAction').textContent === 'RELOAD THIS TAB';
       const offered = offersReload();
-      const themed = SITE === 'static' || SITE === 'granted';
+      const themed = ['static', 'granted', 'hosted'].includes(SITE);
       const wanted = themed && SILENT && STATUS === 'complete';
       if (offered !== wanted) failures.push(`reload offered: ${offered}, expected ${wanted}`);
       if (!themed && doc.defaultView.__pings.length) failures.push('messaged a tab DarkBoard does not theme');

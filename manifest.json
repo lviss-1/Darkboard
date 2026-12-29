@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Blackboard Dark Mode - DarkBoard",
-  "version": "1.4.2",
-  "description": "Dark mode for Blackboard Ultra. Built at Iona University, in beta for other schools. No white flash, just a readable LMS at 2am.",
+  "version": "1.5.0",
+  "description": "Dark mode for Blackboard Ultra, plus due dates on your course cards. No white flash, no account. In beta outside Iona University.",
 
   "icons": {
     "16":  "icons/icon16.png",
@@ -21,7 +21,7 @@
 
   "permissions": [
     "storage",
-    "tabs",
+    "activeTab",
     "scripting"
   ],
 

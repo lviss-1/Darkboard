@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Welcome to DarkBoard</title>
+  <link rel="icon" href="icons/icon48.png" />
+  <style>
+    @font-face {
+      font-family: 'DM Mono';
+      font-weight: 400;
+      font-display: block;
+      src: url('src/fonts/dm-mono-400.woff2') format('woff2');
+    }
+    @font-face {
+      font-family: 'DM Mono';
+      font-weight: 500;
+      font-display: block;
+      src: url('src/fonts/dm-mono-500.woff2') format('woff2');
+    }
+    @font-face {
+      font-family: 'Syne';
+      font-weight: 800;
+      font-display: block;
+      src: url('src/fonts/syne-800.woff2') format('woff2');
+    }
+
+    :root {
+      --c-bg:           #0a0a0c;
+      --c-bar:          #1f1f27;
+      --c-accent:       #6f2c3e;
+      --c-accent-2:     #8c3a50;
+      --c-accent-light: #c9748e;
+      --c-text:         #f0eee8;
+      --c-muted:        #a8a2b0;
+      --c-glare:        #ffffff;
+      --c-ink:          #16161a;
+      --c-ink-muted:    #62626c;
+    }
+
+    * { box-sizing: border-box; margin: 0; }
+
+    body {
+      background: var(--c-bg);
+      color: var(--c-muted);
+      font: 400 15px/1.65 'DM Mono', monospace;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    main {
+      max-width: 940px;
+      margin: 0 auto;
+      padding: clamp(28px, 6vw, 72px) clamp(20px, 5vw, 48px) 72px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font: 800 17px/1 'Syne', sans-serif;
+      color: var(--c-text);
+    }
+
+    h1 {
+      max-width: 17ch;
+      margin: clamp(36px, 7vw, 72px) 0 20px;
+      font: 800 clamp(30px, 5.4vw, 54px)/1.08 'Syne', sans-serif;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+      color: var(--c-text);
+    }
+
+    .lede { max-width: 58ch; }
+
+    .choice {
+      display: grid;
+      grid-template-columns: minmax(0, 21.5rem) minmax(0, 1fr);
+      gap: 14px 40px;
+      align-items: start;
+      margin-top: 52px;
+    }
+
+    /* An address bar that is not on yet is as bright as Blackboard is. Turning
+       the school on is what darkens it, so the page shows what the extension
+       does before the student has gone back to their course. */
+    .address {
+      padding: 13px 22px;
+      border-radius: 999px;
+      background: var(--c-glare);
+      box-shadow: 0 0 44px rgba(255, 255, 255, 0.16);
+      font: 500 16px/1.4 'DM Mono', monospace;
+      overflow-wrap: anywhere;
+      color: var(--c-ink);
+      transition: background-color 0.35s ease, color 0.35s ease, box-shadow 0.35s ease;
+    }
+
+    .address span {
+      color: var(--c-ink-muted);
+      transition: color 0.35s ease;
+    }
+
+    .is-on .address {
+      background: var(--c-bar);
+      box-shadow: none;
+      color: var(--c-text);
+    }
+
+    .is-on .address span { color: var(--c-muted); }
+
+    .answer { max-width: 56ch; padding-top: 11px; }
+
+    strong { font-weight: 500; color: var(--c-text); }
+
+    .answer > * + * { margin-top: 14px; }
+
+    .answer ol { padding-left: 1.9em; }
+
+    .answer li + li { margin-top: 6px; }
+
+    a { color: var(--c-accent-light); text-underline-offset: 3px; }
+
+    a:hover { color: var(--c-text); }
+
+    /* The fill is 1.74:1 on the page, so the edge is what marks the control. */
+    button {
+      padding: 12px 20px;
+      border: 1px solid var(--c-accent-light);
+      border-radius: 10px;
+      background: var(--c-accent);
+      font: 500 15px/1.3 'DM Mono', monospace;
+      color: var(--c-text);
+      cursor: pointer;
+    }
+
+    button:hover { background: var(--c-accent-2); }
+
+    button:disabled { cursor: progress; }
+
+    button[hidden] { display: none; }
+
+    a:focus-visible,
+    button:focus-visible {
+      outline: 2px solid var(--c-accent-light);
+      outline-offset: 3px;
+    }
+
+    [tabindex="-1"]:focus { outline: none; }
+
+    footer { max-width: 66ch; margin-top: 76px; }
+
+    @media (max-width: 720px) {
+      .choice { grid-template-columns: minmax(0, 1fr); margin-top: 44px; }
+      .answer { padding-top: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .address, .address span { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="brand"><img src="icons/icon48.png" alt="" width="26" height="26" />DarkBoard</p>
+
+    <h1>What does your Blackboard’s address look like?</h1>
+    <p class="lede">DarkBoard is installed. Find your address below to see if there’s anything left to do.</p>
+
+    <section class="choice is-on">
+      <h2 class="address">online.iona.edu</h2>
+      <div class="answer">
+        <p><strong>You’re done.</strong> Iona works from the start, in any Blackboard tab you already had open too.</p>
+        <p><a href="https://online.iona.edu/ultra">Open Blackboard</a></p>
+      </div>
+    </section>
+
+    <section class="choice" id="hosted">
+      <h2 class="address"><span>yourschool</span>.blackboard.com</h2>
+      <div class="answer">
+        <!-- Focusable from script only: it takes the focus when the button
+             that had it goes away. -->
+        <p id="hostedStatus" aria-live="polite" tabindex="-1">Chrome will ask to allow blackboard.com sites. DarkBoard is in beta outside Iona, so a page here and there may be hard to read.</p>
+        <button type="button" id="hostedAction">Turn on for blackboard.com</button>
+      </div>
+    </section>
+
+    <section class="choice">
+      <h2 class="address"><span>learn.yourschool.edu</span></h2>
+      <div class="answer">
+        <p><strong>Any other address</strong> is switched on from your Blackboard. It’s in beta too.</p>
+        <ol>
+          <li>Open your school’s Blackboard and sign in.</li>
+          <li>Click the DarkBoard icon in Chrome’s toolbar. If you can’t see it, look under the puzzle piece.</li>
+          <li>Choose <strong>Enable on this school</strong>.</li>
+        </ol>
+      </div>
+    </section>
+
+    <footer>
+      <p>Once it’s on, every card on your course list shows what’s due. To show your grades there too, turn on <strong>Course grades</strong> from the DarkBoard icon. There’s no account, and nothing leaves your browser.</p>
+    </footer>
+  </main>
+
+  <script type="module" src="src/welcome.js"></script>
+</body>
+</html>

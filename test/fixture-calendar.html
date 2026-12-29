@@ -151,11 +151,11 @@
       try { localStorage.removeItem('darkboard.enabled'); } catch (e) {}
 
       window.chrome = {
-        storage: { local: { get(_k, cb) { setTimeout(() => cb({ darkModeEnabled: initialEnabled }), 0); }, set() {} } },
-        runtime: { onMessage: { addListener(fn) { listeners.push(fn); } } },
+        storage: { local: { get(_k, cb) { setTimeout(() => cb({ darkModeEnabled: initialEnabled }), 0); }, set() {} }, onChanged: { addListener(fn) { listeners.push(fn); } } },
+        runtime: { onMessage: { addListener() {} } },
       };
       window.__fireToggle = (enabled) =>
-        listeners.forEach((fn) => fn({ type: 'BB_DARK_MODE_TOGGLE', enabled }));
+        listeners.forEach((fn) => fn({ darkModeEnabled: { newValue: enabled } }, 'local'));
 
       const parse = (v) => {
         const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/.exec(v || '');

@@ -56,8 +56,9 @@
               get(_key, cb) { setTimeout(() => cb({ darkModeEnabled: stored }), SLOW_MS); },
               set() {},
             },
+            onChanged: { addListener(fn) { listeners.push(fn); } },
           },
-          runtime: { onMessage: { addListener(fn) { listeners.push(fn); } } },
+          runtime: { onMessage: { addListener() {} } },
         };
 
         // ?impl= points at an alternative content script, which is how this
@@ -83,8 +84,13 @@
               gateBeforeStorageResolved,
               gateAfterStorageResolved: doc.documentElement.hasAttribute('data-bb-dark'),
               mirrorAfter,
+              // Any write to chrome.storage, whoever made it.
+              fireChange: (changes, area = 'local') => {
+                listeners.forEach(fn => fn(changes, area));
+                return doc.documentElement.hasAttribute('data-bb-dark');
+              },
               fireToggle: (enabled) => {
-                listeners.forEach(fn => fn({ type: 'BB_DARK_MODE_TOGGLE', enabled }));
+                listeners.forEach(fn => fn({ darkModeEnabled: { newValue: enabled } }, 'local'));
                 try { return win.localStorage.getItem('darkboard.enabled'); } catch (e) { return null; }
               },
               cleanup: () => frame.remove(),
@@ -156,6 +162,23 @@
       results.mirrorAfterToggleOn = toggling.fireToggle(true);
       if (results.mirrorAfterToggleOff !== 'off') failures.push('toggle off: mirror not updated');
       if (results.mirrorAfterToggleOn !== 'on') failures.push('toggle on: mirror not updated');
+
+      // 6. The page follows the stored preference itself, not whoever wrote
+      //    it, so it also hears writes that are not about dark mode.
+      const follows = {
+        off: toggling.fireChange({ darkModeEnabled: { oldValue: true, newValue: false } }),
+        offAfterAnotherKey: toggling.fireChange({ showCardGrades: { newValue: true } }),
+        offAfterAnotherArea: toggling.fireChange({ darkModeEnabled: { newValue: true } }, 'sync'),
+        on: toggling.fireChange({ darkModeEnabled: { oldValue: false, newValue: true } }),
+      };
+      // Cleared storage means the default, which is on.
+      toggling.fireChange({ darkModeEnabled: { oldValue: true, newValue: false } });
+      follows.onOnceCleared = toggling.fireChange({ darkModeEnabled: { oldValue: false } });
+      results.follows = follows;
+      for (const [when, gate] of Object.entries(follows)) {
+        const want = when.startsWith('on');
+        if (gate !== want) failures.push(`storage change, ${when}: gate is ${gate}, expected ${want}`);
+      }
       toggling.cleanup();
 
       return { failures, results };

@@ -16,7 +16,7 @@ Theming a page you don't control is a few separate problems, and "write some dar
 
 - **The white flash.** Extensions that theme after the page paints flash white first. DarkBoard injects its CSS at `document_start` and stamps `[data-bb-dark]` on `<html>` before the first paint.
 - **React undoing my work.** Blackboard re-renders as you navigate and strips what I add. A `MutationObserver` puts the theme back whenever that happens.
-- **Tabs disagreeing.** Toggle dark mode in one tab and the rest should follow. A background service worker pushes the change to every open Blackboard tab, so nothing polls storage. MV3 workers get shut down after about 30 seconds idle, so it rebuilds its state when it wakes. The preference itself lives in `chrome.storage.local`.
+- **Tabs disagreeing.** Toggle dark mode in one tab and the rest should follow. The preference lives in `chrome.storage.local`, and every Blackboard tab and iframe follows it there, so nothing polls and nothing has to be told. The background worker that keeps track of enabled schools gets shut down after about 30 seconds idle, so it rebuilds its state when it wakes.
 - **Iframes.** A lot of Blackboard lives in iframes that ignore the parent page's styles. `all_frames: true` runs the content script in every one.
 
 There's also a grade colorizer that turns grades green, yellow or red. CSS can't do arithmetic, so the content script computes the percentage and sets a `data-grade-status` attribute for the stylesheet to key off. It's the smallest feature and my favorite.
@@ -31,7 +31,7 @@ It uses the same Blackboard endpoints Ultra's own pages call, with the session y
 
 ## Other schools (beta)
 
-Iona (`online.iona.edu`) works out of the box. For any other school, open your Blackboard, click the DarkBoard icon and choose **Enable on this school**. Chrome asks for access to that one site and nothing else.
+Iona (`online.iona.edu`) works out of the box. If your school is at `yourschool.blackboard.com`, press the button on the page that opens when you install DarkBoard, and Chrome asks for access to blackboard.com. For any other address, open your Blackboard, click the DarkBoard icon and choose **Enable on this school**. Chrome asks for access to that one site and nothing else.
 
 I built and tested the theme on Iona's Blackboard, so other schools get a neutral indigo accent. If something is hard to read, [open an issue](https://github.com/lviss-1/Darkboard/issues/new?template=school-report.md) or use the **Report a problem** link in the popup.
 

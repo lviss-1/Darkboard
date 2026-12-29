@@ -32,6 +32,7 @@ if (chrome.runtime.getManifest().update_url?.startsWith('https://edge.microsoft.
 // Writing the settings is the whole job: content.js follows them in every tab.
 // The switch is for every school, so pausing one leaves it where it is.
 const pauseAction = document.getElementById('pauseAction');
+const colourAction = document.getElementById('colourAction');
 const whenSelect  = document.getElementById('whenSelect');
 const themeSelect = document.getElementById('themeSelect');
 const hoursRow    = document.getElementById('hoursRow');
@@ -83,7 +84,22 @@ function save(changes) {
   stored = { ...stored, ...changes };
   chrome.storage.local.set(changes);
   renderSwitch();
+  renderColour();
 }
+
+// A colour read off a logo nobody here has seen may be a poor choice, so the
+// panel that says a school is in beta can take it back.
+const foundColour = () => (school ? stored.schoolColours?.[school] : null);
+
+function renderColour() {
+  const found = foundColour();
+  colourAction.hidden = !found?.hex;
+  colourAction.textContent = found?.off ? 'USE YOUR SCHOOL’S COLOR' : 'USE INDIGO INSTEAD';
+}
+
+colourAction.addEventListener('click', () => {
+  save(DarkboardSettings.withColour(stored, school, { off: !foundColour().off }));
+});
 
 toggle.addEventListener('change', () => save(DarkboardSettings.afterSwitch(stored, toggle.checked)));
 
@@ -115,6 +131,7 @@ chrome.storage.local.get(DarkboardSettings.KEYS, (result) => {
     && DarkboardSettings.withSystem(stored, computerIsDark());
   if (change) save(change);
   else renderSwitch();
+  renderColour();
 });
 
 // ─── The keyboard shortcut ────────────────────────────────────────────────
@@ -352,6 +369,7 @@ resolveSite().then(async (site) => {
   site.school = themed && !isFilesHost(site.url.hostname) ? site.url.hostname : null;
   school = site.school;
   renderSwitch();
+  renderColour();
   renderSite(site);
   showDue(site).catch(() => {});
   if (await isOutOfReach(site)) offerReload(site);

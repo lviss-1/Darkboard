@@ -113,6 +113,14 @@
     const HOUR = Number(params.get('hour') || 22);
     const NOW = new Date(2027, 0, 20, HOUR).getTime();
     const COMPUTER_DARK = params.get('computer') === 'dark';
+    // ?colour= is what was read off this school's logo, ?plain that the student
+    // chose indigo over it.
+    if (params.has('colour')) {
+      STORED.schoolColours = {
+        [new URL(TAB_URL).hostname]: { src: '/logo.png', hex: params.get('colour') || null, ...(params.has('plain') ? { off: true } : {}) },
+        'elsewhere.test': { src: '/x.png', hex: '#112233' },
+      };
+    }
     // ?theme= is the one chosen.
     if (params.has('theme')) STORED.theme = params.get('theme');
     if (WHEN === 'hours') STORED.darkSchedule = { mode: 'hours', from: 1200, to: 420 };
@@ -492,6 +500,37 @@
           if (ruler.getBoundingClientRect().width > room) failures.push(`${id}: "${option.textContent}" needs ${Math.ceil(ruler.getBoundingClientRect().width)}px and has ${room}`);
         }
         ruler.remove();
+      }
+      return { failures };
+    };
+
+    // Taking a school's colour back. For ?site= with ?colour= and ?plain.
+    window.__checkColour = async function () {
+      const doc = await window.__ready;
+      const win = doc.defaultView;
+      await new Promise(r => setTimeout(r, 150));
+      const failures = [];
+      const check = (what, got, want) => {
+        if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const action = doc.getElementById('colourAction');
+      if (!action) return { failures: ['there is no way back to indigo'] };
+      const text = () => (action.getClientRects().length ? action.textContent : null);
+      const HOST = new URL(TAB_URL).hostname;
+      const WORDS = ['USE INDIGO INSTEAD', 'USE YOUR SCHOOL’S COLOR'];
+      const offered = ['granted', 'hosted'].includes(SITE) && Boolean(params.get('colour'));
+      const plain = params.has('plain');
+      check('offered', text(), offered ? WORDS[plain ? 1 : 0] : null);
+      if (offered) {
+        win.__storageSets.length = 0;
+        action.click();
+        check('after a press', text(), WORDS[plain ? 0 : 1]);
+        const [{ schoolColours } = {}] = win.__storageSets;
+        check('written', schoolColours && [schoolColours[HOST], schoolColours['elsewhere.test'].hex], [{ src: '/logo.png', hex: params.get('colour'), off: !plain }, '#112233']);
+        const style = win.getComputedStyle(action);
+        const ratio = __contrast(style.color, win.getComputedStyle(doc.getElementById('sitePanel')).backgroundColor);
+        if (ratio < 4.5) failures.push(`the link is ${ratio.toFixed(2)}:1`);
+        if (action.getBoundingClientRect().height < 24) failures.push('the link is too short to press');
       }
       return { failures };
     };

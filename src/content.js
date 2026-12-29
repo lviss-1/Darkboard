@@ -111,9 +111,8 @@ function whenDomReady(fn) {
 // whole ramp into a function of a single base colour; this applies it.
 //
 // Runs in the same synchronous block as the gate below, and can, because the
-// source is a lookup with no I/O. When logo extraction replaces that lookup it
-// will need an image load and therefore a cached value to paint from on the
-// first frame — the localStorage mirror above is the pattern to reuse.
+// source is a lookup with no I/O: a map, or what school-colour.js read from the
+// logo on an earlier page, which the mirror above carries to the first frame.
 //
 // A host outside the curated map gets DEFAULT_BASE rather than nothing: the
 // stylesheet's :root values are Iona maroon, which is wrong on any other
@@ -140,10 +139,10 @@ function applyAccent() {
 
   const base = DarkboardAccent.baseFor(location.hostname)
     ?? DarkboardAccent.baseFor(topHostname())
-    ?? DarkboardAccent.DEFAULT_BASE;
-  if (!base) return;
-
-  const ramp = DarkboardAccent.derive(base, DarkboardAccent.THEMES[_themeName]);
+    ?? _schoolColour;
+  const theme = DarkboardAccent.THEMES[_themeName];
+  const ramp = (base && DarkboardAccent.derive(base, theme))
+    || DarkboardAccent.derive(DarkboardAccent.DEFAULT_BASE, theme);
   if (!ramp) return;
 
   const root = document.documentElement;
@@ -158,6 +157,8 @@ function applyAccent() {
 // Which palette the stylesheet uses, named on <html> beside the gate, and the
 // accent measured against that palette's surfaces.
 let _themeName = 'standard';
+// What school-colour.js found for this site, or null for the default.
+let _schoolColour = null;
 
 function setThemeAttribute() {
   const root = document.documentElement;
@@ -166,8 +167,9 @@ function setThemeAttribute() {
   else root.setAttribute(THEME_ATTR, _themeName);
 }
 
-function showTheme(name) {
+function showTheme(name, colour = _schoolColour) {
   _themeName = name;
+  _schoolColour = colour;
   setThemeAttribute();
   applyAccent();
   // The surfaces read from the last palette are what enforceStreamDark paints
@@ -192,7 +194,7 @@ function withLiveSystem(stored) {
 }
 
 let _stored = withLiveSystem(DarkboardSettings.fromMirror(readMirror()));
-showTheme(DarkboardSettings.themeOf(_stored));
+showTheme(DarkboardSettings.themeOf(_stored), DarkboardSettings.colourOf(_stored, SITE));
 _darkEnabled = DarkboardSettings.isDark(_stored, SITE);
 setDarkMode(_darkEnabled);
 
@@ -236,11 +238,12 @@ function follow(stored) {
   }
   writeMirror(DarkboardSettings.toMirror(_stored, SITE));
   const theme = DarkboardSettings.themeOf(_stored);
-  if (theme !== _themeName) {
+  const colour = DarkboardSettings.colourOf(_stored, SITE);
+  if (theme !== _themeName || colour !== _schoolColour) {
     // What the last theme wrote inline is its own canvas colour, which the new
     // one would take for a dark row and leave.
     stopEnhancements();
-    showTheme(theme);
+    showTheme(theme, colour);
   }
   applyPreference(DarkboardSettings.isDark(_stored, SITE));
   lookAgainLater();

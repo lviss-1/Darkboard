@@ -40,7 +40,7 @@
         "https://online.iona.edu/*",
         "https://*.blackboardcdn.com/*"
       ],
-      "js": ["src/accent.js", "src/due.js", "src/settings.js", "src/content.js", "src/course-cards.js"],
+      "js": ["src/accent.js", "src/due.js", "src/settings.js", "src/content.js", "src/course-cards.js", "src/school-colour.js"],
       "css": ["src/dark-mode.css", "src/course-cards.css"],
       "run_at": "document_start",
       "all_frames": true

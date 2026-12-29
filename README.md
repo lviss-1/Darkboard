@@ -41,9 +41,7 @@ It uses the same Blackboard endpoints Ultra's own pages call, with the session y
 
 Iona (`online.iona.edu`) works out of the box. If your school is at `yourschool.blackboard.com`, press the button on the page that opens when you install DarkBoard, and Chrome asks for access to blackboard.com. For any other address, open your Blackboard, click the DarkBoard icon and choose **Enable on this school**. Chrome asks for access to that one site and nothing else.
 
-I built and tested the theme on Iona's Blackboard, so other schools get a neutral indigo accent. If something is hard to read, [open an issue](https://github.com/lviss-1/Darkboard/issues/new?template=school-report.md) or use the **Report a problem** link in the popup.
-
-Next up: pulling each school's accent color from its own logo.
+I built and tested the theme on Iona's Blackboard, so other schools start with a neutral indigo accent and take their own color from the logo on their Blackboard once DarkBoard finds it. You can switch back to indigo in the popup. If something is hard to read, [open an issue](https://github.com/lviss-1/Darkboard/issues/new?template=school-report.md) or use the **Report a problem** link in the popup.
 
 ## Install from source
 

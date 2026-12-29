@@ -227,6 +227,13 @@
 
     .card.active .status-text { color: var(--c-on); }
 
+    .site-colour {
+      display: block;
+      margin: 8px auto 0;
+    }
+
+    .site-colour[hidden] { display: none; }
+
     /* ── When it is on ──────────────────────────────────────── */
     .when-row {
       display: flex;
@@ -631,6 +638,7 @@
     <p class="site-title" id="siteTitle"></p>
     <p class="site-detail" id="siteDetail"></p>
     <button class="site-action" id="siteAction" type="button" hidden></button>
+    <button class="quick-action site-colour" id="colourAction" type="button" hidden></button>
     <a class="site-report" id="siteReport" target="_blank" rel="noopener noreferrer" hidden
        href="https://github.com/lviss-1/Darkboard/issues/new?template=school-report.md">
       REPORT A PROBLEM AT THIS SCHOOL

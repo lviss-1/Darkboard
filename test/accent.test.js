@@ -195,6 +195,51 @@ if (!fallback) {
 }
 console.log('  checked 5');
 
+// ── 5b. a colour out of a logo ────────────────────────────────────────────
+console.log('\ncolour from a logo');
+// Pixels as canvas hands them over. `mix` is [hex or null for transparent, share].
+const image = (mix, { noise = 0, size = 2304 } = {}) => {
+  const data = new Uint8ClampedArray(size * 4);
+  let at = 0;
+  let seed = 7;
+  const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  for (const [hex, share] of mix) {
+    for (let n = Math.round(size * share); n > 0 && at < size; n--, at++) {
+      if (hex === null) continue;
+      [1, 3, 5].forEach((i, c) => { data[at * 4 + c] = parseInt(hex.slice(i, i + 2), 16) + random() * noise; });
+      data[at * 4 + 3] = 255;
+    }
+  }
+  return data;
+};
+const LOGOS = {
+  // What an earlier session read off Iona's.
+  'maroon and gold': [image([['#681838', 0.45], ['#f8a818', 0.2], ['#ffffff', 0.35]]), '#681838'],
+  'the same, as a JPEG': [image([['#681838', 0.45], ['#f8a818', 0.2], ['#ffffff', 0.35]], { noise: 26 }), '#681838'],
+  'mostly transparent': [image([[null, 0.85], ['#154733', 0.1], ['#ffffff', 0.05]]), '#154733'],
+  'black wordmark, blue shield': [image([['#101010', 0.3], ['#ffffff', 0.55], ['#2774ae', 0.15]]), '#2774ae'],
+  'two close reds count as one': [image([['#a51c30', 0.12], ['#b3253a', 0.12], ['#00274c', 0.18], ['#ffffff', 0.58]]), '#ac2135'],
+  'a red that straddles hue zero': [image([['#b0203a', 0.12], ['#b02a20', 0.12], ['#1c5a2e', 0.16], ['#ffffff', 0.6]]), '#b0252d'],
+};
+for (const [name, [pixels, want]] of Object.entries(LOGOS)) {
+  const got = A.baseFromPixels(pixels);
+  if (!got) { fail(`${name}: found nothing`); continue; }
+  if (dE(got, want) > 0.04) fail(`${name}: ${got}, expected about ${want} (ΔE ${dE(got, want).toFixed(3)})`);
+  if (!derive(got)) fail(`${name}: ${got} makes no ramp`);
+}
+const COLOURLESS = {
+  'black on white': image([['#111111', 0.3], ['#ffffff', 0.7]]),
+  'greys, as a JPEG': image([['#808080', 0.5], ['#c8c8c8', 0.5]], { noise: 10 }),
+  'fully transparent': image([[null, 1]]),
+  'a speck of colour': image([['#ffffff', 0.98], ['#d01030', 0.02]]),
+  'nothing at all': new Uint8ClampedArray(0),
+};
+for (const [name, pixels] of Object.entries(COLOURLESS)) {
+  const got = A.baseFromPixels(pixels);
+  if (got !== null) fail(`${name}: made up ${got}`);
+}
+console.log(`  checked ${Object.keys(LOGOS).length + Object.keys(COLOURLESS).length}`);
+
 // ── 6. the stylesheet and the module must agree on every theme ────────────
 // The ring and the links are only trustworthy if these are the real ladders,
 // and a theme is only usable if everything the stylesheet writes on it reads.

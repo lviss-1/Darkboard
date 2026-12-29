@@ -126,7 +126,17 @@ check('a theme survives in the mirror', settings.themeOf(fromMirror(toMirror({ t
 for (const stored of [{ theme: 'soft' }, { theme: 'black', darkModeEnabled: false }, { theme: 'black', pausedSites: [A] }]) {
   check(`and so does the answer, ${JSON.stringify(stored)}`, isDark(fromMirror(toMirror(stored, A)), A), isDark(stored, A));
 }
-check('what to read', settings.KEYS, ['darkModeEnabled', 'pausedSites', 'darkSchedule', 'darkOverride', 'systemDark', 'theme']);
+const { colourOf, withColour } = settings;
+const COLOURED = { schoolColours: { [A]: { src: '/logo.png', hex: '#154733' }, [B]: { src: '/x', hex: '#000080' } } };
+check('a school colour', [colourOf(COLOURED, A), colourOf(COLOURED, 'else.edu'), colourOf({}, A), colourOf(null, A)], ['#154733', null, null, null]);
+check('not one that is not a colour', ['red', '#12', null, 7, 'url(x)'].map((hex) => colourOf({ schoolColours: { [A]: { hex } } }, A)), [null, null, null, null, null]);
+check('turned off', colourOf({ schoolColours: { [A]: { hex: '#154733', off: true } } }, A), null);
+check('found again, still turned off', withColour({ schoolColours: { [A]: { src: 'old', hex: '#154733', off: true } } }, A, { src: 'new', hex: '#111188' }), { schoolColours: { [A]: { src: 'new', hex: '#111188', off: true } } });
+check('one school at a time', withColour(COLOURED, A, { hex: '#111188' }).schoolColours[B], { src: '/x', hex: '#000080' });
+check('it is there for the first frame', colourOf(fromMirror(toMirror(COLOURED, A)), A), '#154733');
+check('without the other school', toMirror(COLOURED, A).includes('000080'), false);
+check('and dark or not survives with it', [true, false].map((on) => isDark(fromMirror(toMirror({ ...COLOURED, darkModeEnabled: on }, A)), A)), [true, false]);
+check('what to read', settings.KEYS, ['darkModeEnabled', 'pausedSites', 'darkSchedule', 'darkOverride', 'systemDark', 'theme', 'schoolColours']);
 check('what concerns it', [settings.touches({ pausedSites: {} }), settings.touches({ darkSchedule: {} }), settings.touches({ showCardGrades: {} })], [true, true, false]);
 
 console.log(failures.length ? failures.join('\n') + `\nFAIL — ${failures.length}` : 'PASS — no failures');

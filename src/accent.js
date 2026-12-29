@@ -261,16 +261,48 @@ const DarkboardAccent = (() => {
     };
   }
 
+  // ─── A school's colour, from its logo ───────────────────────────────────
+  // The most common hue among the pixels that have one. White, black and grey
+  // are what logos are printed on and lettered in, so they count for nothing,
+  // and a hue has to cover a real part of the logo or it is JPEG noise.
+  // Counted by hue rather than by exact colour because a gradient or a second
+  // shade of the same red is still the school's red.
+  const HUE_BINS = 24;
+  const LOGO_CHROMA = 0.05;
+  const LOGO_SHARE = 0.04;
+
+  function baseFromPixels(data) {
+    const bins = Array.from({ length: HUE_BINS }, () => ({ count: 0, L: 0, a: 0, b: 0 }));
+    let opaque = 0;
+
+    for (let i = 0; i + 3 < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      opaque++;
+      const [L, a, b] = rgbToOklab([data[i] / 255, data[i + 1] / 255, data[i + 2] / 255]);
+      if (Math.hypot(a, b) < LOGO_CHROMA) continue;
+      const turn = Math.atan2(b, a) / (2 * Math.PI) + 1;
+      const bin = bins[Math.floor(turn * HUE_BINS) % HUE_BINS];
+      bin.count++; bin.L += L; bin.a += a; bin.b += b;
+    }
+    if (!opaque) return null;
+
+    // Neighbouring bins are taken together, around the circle, so a colour that
+    // falls on the line between two is not split into two losers.
+    const pairs = bins.map((bin, i) => {
+      const next = bins[(i + 1) % HUE_BINS];
+      return { count: bin.count + next.count, L: bin.L + next.L, a: bin.a + next.a, b: bin.b + next.b };
+    });
+    const top = pairs.reduce((best, pair) => (pair.count > best.count ? pair : best));
+    if (top.count < opaque * LOGO_SHARE) return null;
+
+    const hex = toHex(oklabToRgb([top.L / top.count, top.a / top.count, top.b / top.count]));
+    return derive(hex) ? hex : null;
+  }
+
   // ─── Source ─────────────────────────────────────────────────────────────
-  // Curated for now. The eventual source is the institution's navigation logo,
-  // which is same-origin on every Blackboard host and quantises cleanly — on
-  // Iona it yields #681838 and #f8a818, the university's own two colours. That
-  // needs an image load and a per-origin cache, so it lands with the
-  // multi-institution release and slots in ahead of this map without the ramp
-  // above changing at all.
-  //
-  // Iona is pinned rather than extracted so the appearance does not move for
-  // the users already on it.
+  // Iona is pinned rather than read from its logo, so the appearance does not
+  // move for the students already on it. Any other school's comes from
+  // school-colour.js, and until that has found one, from DEFAULT_BASE.
   const INSTITUTIONS = {
     'online.iona.edu': '#6f2c3e',
   };
@@ -285,7 +317,7 @@ const DarkboardAccent = (() => {
   // both of those.
   const DEFAULT_BASE = '#4a5a8a';
 
-  return { derive, baseFor, contrast, toLCH, fromLCH, labelFor, THEMES, INSTITUTIONS, DEFAULT_BASE };
+  return { derive, baseFor, baseFromPixels, contrast, toLCH, fromLCH, labelFor, THEMES, INSTITUTIONS, DEFAULT_BASE };
 })();
 
 // Read by test/accent.test.js, which evaluates this file directly. Guarded so

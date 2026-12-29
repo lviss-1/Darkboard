@@ -584,13 +584,15 @@ The title check matters beyond looks. A gradient clipped to text needs a
 transparent fill, so if the gradient ever fails to paint the title disappears
 entirely.
 
-**When, and which theme.** Each returns `{ failures: [] }`:
+**When, which theme, and the school's colour.** Each returns `{ failures: [] }`:
 - `await __checkWhen()` for `?when=always|hours|system` with `?hour=`,
   `?computer=dark` and `?held`: the switch, the words under it, what a press
   or a choice writes, and the list still ending above 600px with the hours
   showing;
 - `await __checkTheme()` for any `?theme=`: an unknown one reads as Standard, and
-  no name is cut short in its menu.
+  no name is cut short in its menu;
+- `await __checkColour()` for `?colour=` and `?plain`: the way back to indigo, only
+  on a school whose logo had a colour.
 
 **Pause and shortcut.** `await __checkQuick()` returns `{ failures: [] }` for any
 `?site=`, with `?paused`, `?darkOff` and `?noShortcut`. Pause shows only on a
@@ -1077,14 +1079,16 @@ For the due list (1.6.0), the local page also signs students in with a
 - the count survives the worker being stopped, and no title or date is in
   either storage area.
 
-For the schedule and themes (1.6.0), with the computer's theme
+For the schedule, themes and school colours (1.6.0), with the computer's theme
 emulated on the page:
 
 - pages follow it and so do the frames in them, which cannot ask; a switch by
   hand holds until it changes;
 - no permission is added: `getPermissionWarningsByManifest` is unchanged;
 - after a theme is chosen the next page is never dark in another one, watched
-  from before its first frame.
+  from before its first frame, and the same goes for a school's colour;
+- a file host frame wears the colour of the school around it, and Iona stays
+  maroon under any logo.
 
 For pause and the shortcut (1.6.0): pausing a school turns its open tabs and the
 files embedded in them light and leaves another school dark, and the shortcut
@@ -1114,6 +1118,7 @@ readable ships.
 | Iona must not move | derived ramp vs the shipped one, in OKLab ΔE, including `--bg-hover` (0.029), `--text-link` (0.010) and `--text-link-hover` (0.008) |
 | Per-school hover and links (1.4.1) | every derived ramp's link and link hover clear 4.5:1 on every surface, with the ramp's own hover in place of Iona's; its hover sits at the theme's OKLab lightness ±0.01, so the ladder keeps its tier |
 | Source resolution | the curated map, including prototype-chain leaks; `DEFAULT_BASE` derives a full ramp and sits ≥ ΔE 0.15 from Iona maroon |
+| A colour from a logo | maroon and gold, JPEG noise, transparency, two shades of one red, a red either side of hue zero; and `null` for black on white, greys, a speck, nothing |
 | Themes agree with the CSS | each ladder equals its CSS block with every step at least 2.2 L*; text, muted text and links at least 4.5:1 on every surface, the state colours up to inputs; edges and hover clear of what they sit on |
 
 ### Three bugs this caught that a fixture would not have
@@ -1159,6 +1164,22 @@ so it silently tested the fallback path twice and passed. It reaches the module
 through the frame's own `eval` now. `content.js` sees it because content
 scripts share one lexical scope — which is exactly how the manifest loads the
 two files — but nothing outside that scope can.
+
+## fixture-logo.html
+
+A school's colour, read off its logo. **The markup is invented:** nobody has
+recorded where the logo sits on the real page.
+
+```js
+await __check()   // { failures: [] }, for each ?case=
+```
+
+| `?case=` | Expected |
+|---|---|
+| `logo`, `svg`, `late`, `changed` | The logo's main colour, stored once, and in the mirror for the next first frame |
+| `known`, `off`, `pinned` | Nothing read or stored; the stored colour, indigo, and Iona's maroon |
+| `avatar`, `content`, `foreign`, `login` | Indigo: the student's photo, a picture in the page, another site's picture, and a page that is not Ultra's |
+| `grey` | Indigo, and remembered as colourless |
 
 ## fixture-print.html
 

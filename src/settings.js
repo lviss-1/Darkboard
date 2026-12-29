@@ -24,7 +24,10 @@ const DarkboardSettings = (() => {
   // around it is set to, which is dark because this theme set it.
   const SYSTEM_KEY = 'systemDark';
   const THEME_KEY = 'theme';
-  const KEYS = [DARK_KEY, PAUSED_KEY, SCHEDULE_KEY, HELD_KEY, SYSTEM_KEY, THEME_KEY];
+  // By host: { src, hex, off }, where hex is null for a logo with no colour in
+  // it and off is the student preferring the plain indigo.
+  const COLOURS_KEY = 'schoolColours';
+  const KEYS = [DARK_KEY, PAUSED_KEY, SCHEDULE_KEY, HELD_KEY, SYSTEM_KEY, THEME_KEY, COLOURS_KEY];
 
   const THEMES = ['standard', 'black', 'soft'];
   const themeOf = (stored) => (THEMES.includes(stored?.[THEME_KEY]) ? stored[THEME_KEY] : 'standard');
@@ -34,6 +37,11 @@ const DarkboardSettings = (() => {
   // A day is at most 25 hours long. Anything held for longer was held while
   // the clock was wrong.
   const LONGEST_HOLD_MS = 25 * 60 * 60 * 1000;
+
+  function colourOf(stored, site) {
+    const found = stored?.[COLOURS_KEY]?.[site];
+    return found && !found.off && /^#[0-9a-f]{6}$/i.test(found.hex) ? found.hex : null;
+  }
 
   const isMinute = (value) => Number.isInteger(value) && value >= 0 && value < DAY_MINUTES;
   const minuteOf = (now) => new Date(now).getHours() * 60 + new Date(now).getMinutes();
@@ -131,6 +139,11 @@ const DarkboardSettings = (() => {
     return { [SCHEDULE_KEY]: { mode, ...(mode === 'hours' ? hours || DEFAULT_HOURS : {}) }, [HELD_KEY]: null };
   }
 
+  function withColour(stored, site, found) {
+    const all = stored?.[COLOURS_KEY] || {};
+    return { [COLOURS_KEY]: { ...all, [site]: { ...all[site], ...found } } };
+  }
+
   // The computer changed its theme, which ends whatever was held against it.
   // Left in place, that would count again the next time it changed back.
   function withSystem(stored, systemDark) {
@@ -143,10 +156,11 @@ const DarkboardSettings = (() => {
   // it has to be the rule: an answer written at noon is wrong after dark, and
   // the first page of the evening would flash white. With nothing to say but
   // on or off it stays what earlier versions wrote. Only this site's own pause
-  // goes in, because the page's origin can read it.
+  // and colour go in, because the page's origin can read it.
 
   function toMirror(stored, site) {
-    if (modeOf(stored) === 'always' && themeOf(stored) === 'standard') return isDark(stored, site) ? 'on' : 'off';
+    const hex = colourOf(stored, site);
+    if (modeOf(stored) === 'always' && themeOf(stored) === 'standard' && !hex) return isDark(stored, site) ? 'on' : 'off';
     return JSON.stringify({
       [DARK_KEY]: stored[DARK_KEY],
       [PAUSED_KEY]: isPaused(stored, site) ? [site] : [],
@@ -154,6 +168,7 @@ const DarkboardSettings = (() => {
       [HELD_KEY]: stored[HELD_KEY] ?? null,
       [SYSTEM_KEY]: stored[SYSTEM_KEY],
       [THEME_KEY]: themeOf(stored),
+      ...(hex ? { [COLOURS_KEY]: { [site]: { hex } } } : {}),
     });
   }
 
@@ -170,8 +185,8 @@ const DarkboardSettings = (() => {
   const touches = (changes) => KEYS.some((key) => key in changes);
 
   return {
-    KEYS, themeOf, modeOf, hoursOf, nextChange, isHeld, isOn, isPaused, isDark,
-    withPause, withPausesWhere, withSchedule, withSystem, afterSwitch, afterShortcut, toMirror, fromMirror, touches,
+    KEYS, themeOf, colourOf, modeOf, hoursOf, nextChange, isHeld, isOn, isPaused, isDark,
+    withPause, withPausesWhere, withSchedule, withSystem, withColour, afterSwitch, afterShortcut, toMirror, fromMirror, touches,
   };
 })();
 

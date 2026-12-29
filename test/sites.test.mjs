@@ -34,6 +34,13 @@ check('nothing granted beyond the manifest', granted(), []);
 check('one school', granted('https://learn.x.edu/*'), ['https://learn.x.edu/*']);
 check('every blackboard.com school', granted(HOSTED_PATTERN), [HOSTED_PATTERN]);
 check('both', granted('https://learn.x.edu/*', HOSTED_PATTERN), ['https://learn.x.edu/*', HOSTED_PATTERN]);
+// Only chrome://extensions can grant one of these by name. The popup calls them
+// "not Blackboard" either way, so themed here is themed with no way back.
+for (const host of COMPANY_HOSTS) {
+  check(`${host}, granted by name`, granted(patternFor(host)), []);
+  check(`${host}, by name beside the wildcard`, granted(patternFor(host), HOSTED_PATTERN), [HOSTED_PATTERN]);
+}
+check('a real school beside one of them', granted('https://docs.blackboard.com/*', 'https://school.blackboard.com/*'), ['https://school.blackboard.com/*']);
 // Already injected by the manifest, under a different spelling.
 check('a host the manifest covers', granted('https://x.blackboardcdn.com/*'), []);
 // chrome://extensions lets a user grant everything an optional permission

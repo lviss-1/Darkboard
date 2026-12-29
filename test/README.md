@@ -17,6 +17,7 @@ swept far harder than a fixture allows:
 ```bash
 node test/accent.test.js
 node test/due.test.js
+node test/settings.test.js
 node test/sites.test.mjs
 ```
 
@@ -582,6 +583,13 @@ The title check matters beyond looks. A gradient clipped to text needs a
 transparent fill, so if the gradient ever fails to paint the title disappears
 entirely.
 
+**Pause and shortcut.** `await __checkQuick()` returns `{ failures: [] }` for any
+`?site=`, with `?paused`, `?darkOff` and `?noShortcut`. Pause shows only on a
+school with dark mode on, writes `pausedSites` and leaves the main switch
+alone. The shortcut shows what Chrome assigned, or `SET SHORTCUT`, and opens
+`chrome://extensions/shortcuts`. Both stay on one line at least 24px tall, and
+with `?due=items` the list still ends above 600px.
+
 **The due list.** `await __checkDue()` returns `{ failures: [] }` for each
 `?due=`:
 
@@ -603,8 +611,8 @@ off.
 **The stub has to answer everything `popup.js` touches at load.** It reads
 `content_scripts[0].matches` out of the manifest, calls `chrome.tabs.query`
 with and without them (callback and promise forms), and calls
-`chrome.permissions.contains`, `chrome.tabs.sendMessage`, `chrome.storage.session`
-and `fetch`. Any one missing throws and takes the whole
+`chrome.permissions.contains`, `chrome.commands.getAll`,
+`chrome.tabs.sendMessage`, `chrome.storage.session` and `fetch`. Any one missing throws and takes the whole
 popup script with it, leaving every assertion above measuring a blank page.
 That is what the version tag check is for: it is the cheapest possible canary
 for "the script ran".
@@ -947,6 +955,9 @@ nothing while still passing.
 | Toggle | mirror tracks the new value both ways |
 | A storage change that is not about dark mode, or not in `local` | ignored |
 | The preference cleared | back on, the default |
+| Paused on this site | light, mirror `off`, and no dark flash on the next load; another site's pause changes nothing |
+| Resumed while the main switch is off | stays light |
+| Storage that answers nothing | left on, and nothing thrown |
 
 `?impl=` points at an alternative content script, the same convention
 `fixture-perf.html` uses:
@@ -989,6 +1000,17 @@ What `src/due.js` makes of Blackboard's to-do answer: the request (a `since` in
 the past is a 400), overdue before today before upcoming, rows without a course,
 date or name dropped, no answer kept apart from nothing due, and links accepted
 only on the school's own origin under `/ultra/`.
+
+## settings.test.js
+
+```bash
+node test/settings.test.js
+```
+
+Whether a page is dark, from what is stored: on unless switched off, light where
+paused and only there, and on when storage holds nothing or cannot be read. The
+shortcut is checked from every state, because its one promise is that the page
+in front changes.
 
 ## sites.test.mjs
 
@@ -1033,6 +1055,11 @@ For the due list (1.6.0), the local page also signs students in with a
   asked;
 - the count survives the worker being stopped, and no title or date is in
   either storage area.
+
+For pause and the shortcut (1.6.0): pausing a school turns its open tabs and the
+files embedded in them light and leaves another school dark, and the shortcut
+changes the page in front from every state. The key press itself is out of
+reach there, so the event is raised in the worker; press it by hand.
 
 Chrome's permission prompt itself cannot be clicked that way. Press the button
 by hand before a release.

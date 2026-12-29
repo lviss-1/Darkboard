@@ -26,7 +26,7 @@
     // level and would throw on a second evaluation.
     const SLOW_MS = 300;
 
-    function scenario({ stored, mirror, breakStorage }) {
+    function scenario({ stored, paused, mirror, breakStorage, unreadable }) {
       return new Promise((resolve) => {
         const frame = document.createElement('iframe');
         frame.style.cssText = 'width:300px;height:80px;border:1px solid #ccc';
@@ -53,7 +53,7 @@
         win.chrome = {
           storage: {
             local: {
-              get(_key, cb) { setTimeout(() => cb({ darkModeEnabled: stored }), SLOW_MS); },
+              get(_key, cb) { setTimeout(() => cb(unreadable ? undefined : { darkModeEnabled: stored, pausedSites: paused }), SLOW_MS); },
               set() {},
             },
             onChanged: { addListener(fn) { listeners.push(fn); } },
@@ -97,7 +97,10 @@
             });
           }, SLOW_MS + 150);
         };
-        doc.head.appendChild(script);
+        const settings = doc.createElement('script');
+        settings.src = '../src/settings.js?cb=' + Date.now() + Math.random();
+        settings.onload = () => doc.head.appendChild(script);
+        doc.head.appendChild(settings);
       });
     }
 
@@ -180,6 +183,43 @@
         if (gate !== want) failures.push(`storage change, ${when}: gate is ${gate}, expected ${want}`);
       }
       toggling.cleanup();
+
+      // 7. Paused on this site. These frames are about:blank, so the site is
+      //    the page around them, the way it is for a file Blackboard embeds.
+      const SITE = location.hostname;
+      const pausedNow = await scenario({ stored: true, paused: [SITE] });
+      results.paused = { gateAfter: pausedNow.gateAfterStorageResolved, mirror: pausedNow.mirrorAfter };
+      if (pausedNow.gateAfterStorageResolved) failures.push('paused here: still dark');
+      if (pausedNow.mirrorAfter !== 'off') failures.push('paused here: mirror is ' + pausedNow.mirrorAfter + ', so the next load flashes dark');
+      pausedNow.cleanup();
+
+      const pausedAgain = await scenario({ stored: true, paused: [SITE], mirror: 'off' });
+      if (pausedAgain.gateBeforeStorageResolved) failures.push('paused here, next load: a dark flash');
+      if (pausedAgain.gateAfterStorageResolved) failures.push('paused here, next load: dark');
+      pausedAgain.cleanup();
+
+      const elsewhere = await scenario({ stored: true, paused: ['learn.example.edu'] });
+      if (!elsewhere.gateAfterStorageResolved || elsewhere.mirrorAfter !== 'on') failures.push('paused on another site: not dark here');
+      const live = {
+        off: elsewhere.fireChange({ pausedSites: { newValue: ['learn.example.edu', SITE] } }),
+        on: elsewhere.fireChange({ pausedSites: { newValue: ['learn.example.edu'] } }),
+        offForAll: elsewhere.fireChange({ darkModeEnabled: { newValue: false } }),
+        // Resuming a site does not switch dark mode back on.
+        offAfterResume: elsewhere.fireChange({ pausedSites: { newValue: [] } }),
+      };
+      results.pausedLive = live;
+      for (const [when, gate] of Object.entries(live)) {
+        const want = when === 'on';
+        if (gate !== want) failures.push(`pausing live, ${when}: gate is ${gate}, expected ${want}`);
+      }
+      elsewhere.cleanup();
+
+      // 8. Storage that cannot be read leaves the default, and does not throw.
+      const errors = [];
+      window.addEventListener('error', (e) => errors.push(e.message));
+      const unreadable = await scenario({ unreadable: true });
+      if (!unreadable.gateAfterStorageResolved || unreadable.mirrorAfter !== 'on') failures.push('unreadable storage: not left on');
+      unreadable.cleanup();
 
       return { failures, results };
     };

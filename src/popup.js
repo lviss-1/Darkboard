@@ -3,8 +3,9 @@
  *
  */
 
+import './settings.js';
 import { showDue } from './popup-due.js';
-import { HOSTED_PATTERN, isCompanyHost, isHostedSchool, patternFor } from './sites.js';
+import { HOSTED_PATTERN, isCompanyHost, isFilesHost, isHostedSchool, patternFor } from './sites.js';
 
 const toggle    = document.getElementById('darkToggle');
 const card      = document.getElementById('mainCard');
@@ -27,22 +28,61 @@ if (chrome.runtime.getManifest().update_url?.startsWith('https://edge.microsoft.
   document.getElementById('rateLink').href = `https://microsoftedge.microsoft.com/addons/detail/${chrome.runtime.id}`;
 }
 
-function updateUI(enabled) {
-  toggle.checked = enabled;
-  card.classList.toggle('active', enabled);
-  statusEl.textContent = enabled ? 'ACTIVE — BLACKBOARD TABS' : 'INACTIVE';
+// ─── The switch, and pausing one site ─────────────────────────────────────
+// Writing the settings is the whole job: content.js follows them in every tab.
+// The switch is for every school, so pausing one leaves it where it is.
+const pauseAction = document.getElementById('pauseAction');
+
+let stored = {};
+let school = null;
+
+function renderSwitch() {
+  const on = DarkboardSettings.isOn(stored);
+  const paused = on && DarkboardSettings.isPaused(stored, school);
+
+  toggle.checked = on;
+  card.classList.toggle('active', on && !paused);
+  statusEl.textContent = !on ? 'INACTIVE' : paused ? 'PAUSED ON THIS SITE' : 'ACTIVE — BLACKBOARD TABS';
+  pauseAction.hidden = !on || !school;
+  pauseAction.textContent = paused ? 'RESUME THIS SITE' : 'PAUSE THIS SITE';
 }
 
-chrome.storage.local.get('darkModeEnabled', (result) => {
-  if (chrome.runtime.lastError) {
-    // Reading the preference is the only thing that can fail here, and the
-    // default is the same one content.js applies, so the popup stays honest
-    // about what the page is actually doing rather than showing a blank card.
-    updateUI(true);
-    return;
-  }
-  const enabled = result.darkModeEnabled !== false;
-  updateUI(enabled);
+function save(changes) {
+  stored = { ...stored, ...changes };
+  chrome.storage.local.set(changes);
+  renderSwitch();
+}
+
+toggle.addEventListener('change', () => save({ darkModeEnabled: toggle.checked }));
+
+pauseAction.addEventListener('click', () => {
+  save(DarkboardSettings.withPause(stored, school, !DarkboardSettings.isPaused(stored, school)));
+});
+
+// Storage that cannot be read leaves the default, which is what content.js
+// does with it too, so the popup still says what the page is doing.
+chrome.storage.local.get(DarkboardSettings.KEYS, (result) => {
+  stored = (!chrome.runtime.lastError && result) || {};
+  renderSwitch();
+});
+
+// ─── The keyboard shortcut ────────────────────────────────────────────────
+// Chrome leaves a shortcut unset, without an error, when another extension
+// already has it, so what is shown is what Chrome says and not what the
+// manifest suggests. Only its own page can change one, and a link cannot open
+// that.
+const shortcutAction = document.getElementById('shortcutAction');
+
+chrome.commands.getAll().then((commands) => {
+  const keys = commands.find((command) => command.name === 'toggle-dark-mode')?.shortcut;
+  shortcutAction.textContent = keys || 'SET SHORTCUT';
+  if (keys) shortcutAction.setAttribute('aria-label', `Keyboard shortcut for dark mode: ${keys}. Change it`);
+  shortcutAction.title = 'Keyboard shortcut for dark mode';
+  shortcutAction.hidden = false;
+}).catch(() => {});
+
+shortcutAction.addEventListener('click', () => {
+  chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
 });
 
 // ─── Is the tab you are looking at one this extension themes? ─────────────
@@ -222,6 +262,8 @@ async function enableSite(site) {
   }
 
   if (granted) {
+    school = site.url.hostname;
+    renderSwitch();
     renderSite({ kind: 'granted', url: site.url, origins }, 'Turned on in this tab. Something hard to read? Report it.');
   } else {
     renderSite(site, 'Chrome didn’t allow access, so nothing changed.');
@@ -242,6 +284,12 @@ async function removeSite(site) {
     return;
   }
 
+  // Enabled again some day, it should come back dark.
+  const { hostname } = site.url;
+  if (DarkboardSettings.isPaused(stored, hostname)) save(DarkboardSettings.withPause(stored, hostname, false));
+  school = null;
+  renderSwitch();
+
   setPills([]);
   showPanel({
     title: site.hosted ? 'Turned off for blackboard.com' : `Removed ${site.url.hostname}`,
@@ -252,6 +300,10 @@ async function removeSite(site) {
 // No answer must not look like a warning: the note and panel stay hidden as
 // they are in the markup.
 resolveSite().then(async (site) => {
+  const themed = site.kind === 'static' || site.kind === 'granted';
+  site.school = themed && !isFilesHost(site.url.hostname) ? site.url.hostname : null;
+  school = site.school;
+  renderSwitch();
   renderSite(site);
   showDue(site).catch(() => {});
   if (await isOutOfReach(site)) offerReload(site);
@@ -269,14 +321,4 @@ chrome.storage.local.get(GRADES_KEY, (result) => {
 
 gradesToggle.addEventListener('change', () => {
   chrome.storage.local.set({ [GRADES_KEY]: gradesToggle.checked });
-});
-
-// Writing the preference is the whole job here too: content.js follows it in
-// every tab, and the worker repaints the toolbar badge from it.
-toggle.addEventListener('change', () => {
-  const enabled = toggle.checked;
-
-  chrome.storage.local.set({ darkModeEnabled: enabled });
-
-  updateUI(enabled);
 });

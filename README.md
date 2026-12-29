@@ -21,6 +21,10 @@ Theming a page you don't control is a few separate problems, and "write some dar
 
 There's also a grade colorizer that turns grades green, yellow or red. CSS can't do arithmetic, so the content script computes the percentage and sets a `data-grade-status` attribute for the stylesheet to key off. It's the smallest feature and my favorite.
 
+## Switching it off
+
+One switch in the popup covers every Blackboard tab, and Alt+Shift+D does the same without opening it. You can also pause dark mode on one site and leave the rest dark.
+
 ## Course cards
 
 Every card on your course list gets a "Due" section with anything overdue and everything due in the next two weeks. It starts closed, the header tells you how much is due and whether anything is late, and each course remembers whether you opened it. Every item links straight to the assignment.

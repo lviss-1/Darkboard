@@ -11,13 +11,11 @@
  * and is only tried where that access is held.
  */
 
-import { covers, patternFor } from './sites.js';
+import { patternFor } from './sites.js';
 import { forgetDue, lastSchool, readDue, saveDue } from './due-store.js';
 
 const SHOWN = 4;
 const TIMEOUT_MS = 8000;
-// Blackboard's file host, which the manifest covers and which is no school.
-const FILES_PATTERN = 'https://*.blackboardcdn.com/*';
 
 const card = document.getElementById('dueCard');
 const school = document.getElementById('dueSchool');
@@ -29,8 +27,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'nu
 
 // The school in front of the student, or the last one they were at.
 async function schoolFor(site) {
-  const themed = site.kind === 'static' || site.kind === 'granted';
-  if (themed && !covers(FILES_PATTERN, site.url.hostname)) return site.url.hostname;
+  if (site.school) return site.school;
 
   const host = await lastSchool();
   if (!host) return null;

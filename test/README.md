@@ -16,6 +16,7 @@ swept far harder than a fixture allows:
 
 ```bash
 node test/accent.test.js
+node test/due.test.js
 node test/sites.test.mjs
 ```
 
@@ -175,6 +176,11 @@ Ultra's CSS is cross-origin, so the fixture reproduces that geometry rather
 than the declared rules. The API response shapes are live, the values
 invented. `window.fetch` is stubbed for the five `/learn/api/` endpoints and
 counts every request.
+
+**What the worker hears.** `await __announced()` returns `{ failures: [] }`:
+one `DARKBOARD_DUE` per load with counts, course names and links, never a title
+or a date; none for unrelated changes or while Blackboard is unreachable; one
+more when the counts change.
 
 **Links.** Ultra points `<base href>` at its CDN, so a relative href opened an
 S3 "NoSuchKey" page. The fixture inserts `<base href="//cdn.invalid/ultra/…">`
@@ -564,10 +570,28 @@ The title check matters beyond looks. A gradient clipped to text needs a
 transparent fill, so if the gradient ever fails to paint the title disappears
 entirely.
 
+**The due list.** `await __checkDue()` returns `{ failures: [] }` for each
+`?due=`:
+
+| `?due=` | Expected |
+|---|---|
+| `items` | Four of six, overdue first, course names where known, "2 more"; a title holding HTML stays text and a link off the site becomes the course outline |
+| `none` | "Nothing due in the next 2 weeks" |
+| `signedout` (the default) | Asks the student to sign in, and forgets what was remembered |
+| `down`, `html` | Says it could not get them, keeps what was remembered |
+| `slow` | "Checking Blackboard…" |
+| `otherTab` | From a tab that is not Blackboard, the last school's list |
+| `noSchool`, `revoked` | No card and no request |
+
+Text is at least 4.5:1 and 11px throughout. `?site=static&silent&due=items` with
+`__checkReach()` holds the reload offer above 600px, where Chrome cuts a popup
+off.
+
 **The stub has to answer everything `popup.js` touches at load.** It reads
 `content_scripts[0].matches` out of the manifest, calls `chrome.tabs.query`
 with and without them (callback and promise forms), and calls
-`chrome.permissions.contains` and `chrome.tabs.sendMessage`. Any one missing throws and takes the whole
+`chrome.permissions.contains`, `chrome.tabs.sendMessage`, `chrome.storage.session`
+and `fetch`. Any one missing throws and takes the whole
 popup script with it, leaving every assertion above measuring a blank page.
 That is what the version tag check is for: it is the cheapest possible canary
 for "the script ran".
@@ -942,6 +966,17 @@ this origin, so without clearing it a previous `?off` run would decide the
 opening frame of the next default run and the fixture would report whatever it
 was last asked to do.
 
+## due.test.js
+
+```bash
+node test/due.test.js
+```
+
+What `src/due.js` makes of Blackboard's to-do answer: the request (a `since` in
+the past is a 400), overdue before today before upcoming, rows without a course,
+date or name dropped, no answer kept apart from nothing due, and links accepted
+only on the school's own origin under `/ultra/`.
+
 ## sites.test.mjs
 
 ```bash
@@ -966,12 +1001,23 @@ Chrome with every https host mapped to a local page, and need redoing whenever
   recognises a school DarkBoard has no access to. That is `activeTab`; with
   neither it nor `tabs` the popup reports "not Blackboard";
 - writing `darkModeEnabled` from any extension page changes every open tab,
-  the embedded frames and the badge;
+  and the embedded frames;
 - a first install themes the open Iona tab, keeps the text typed in it, and
   opens one welcome page; an update does neither;
 - granting the wildcard themes an open school tab in place, leaves one that was
   already on alone (a second copy throws "already been declared"), and leaves
   docs.blackboard.com light.
+
+For the due list (1.6.0), the local page also signs students in with a
+`SameSite=Strict` cookie and answers 403 to a foreign `Origin`, as Iona does:
+
+- the popup, opened from a tab that is not Blackboard, lists the signed-in
+  student's work, and after someone else signs in only theirs;
+- signing out empties the list, the count and the remembered names;
+- the tab in front decides between two schools, and a removed school is not
+  asked;
+- the count survives the worker being stopped, and no title or date is in
+  either storage area.
 
 Chrome's permission prompt itself cannot be clicked that way. Press the button
 by hand before a release.

@@ -34,10 +34,45 @@
     // ?silent is a tab whose page has no live DarkBoard in it: open since
     // before an update, or one that refused injection. ?loading is the same
     // tab still loading, which is silent only because it is early.
+    // ?due= is what comes back when the popup asks Blackboard what is due:
+    //   items      six items, four more than fit being two
+    //   none       an empty answer
+    //   signedout  401, and the default
+    //   down       503
+    //   html       200 with a sign-in page in it
+    //   slow       an answer that never comes
+    // and three that are about which school to ask, from a tab that is not
+    // Blackboard:
+    //   otherTab   the last school visited
+    //   noSchool   none visited yet
+    //   revoked    the last one has been removed since
     const params = new URLSearchParams(location.search);
+    const DUE = params.get('due') || 'signedout';
+    const ELSEWHERE = ['otherTab', 'noSchool', 'revoked'].includes(DUE);
+    const LAST_SCHOOL = { otherTab: 'online.iona.edu', revoked: 'learn.example.edu' }[DUE];
+    const DAY = 864e5;
+    const dueItem = (title, days, courseId, contentId) => ({
+      title, dueDate: new Date(Date.now() + days * DAY).toISOString(), column: { courseId, contentId },
+    });
+    const DUE_BODY = DUE === 'none' ? {} : {
+      overdueItems: [dueItem('Lab 4 write-up', -2, '_1_1', '_11_1')],
+      dueTodayItems: [dueItem('<img src=x onerror="window.__pwned = true">', 0.1, '_2_1', '_12_1')],
+      futureDueItems: [
+        dueItem('Assignment 7: Web interface using AI tools and a very long title', 3, '_1_1', '_13_1'),
+        dueItem('Exam 3', 5, '_3_1', null),
+        dueItem('Reading response', 6, '_2_1', '_15_1'),
+        dueItem('Final project', 9, '_1_1', '_16_1'),
+      ],
+    };
+    // What the cards told the worker earlier. One link is hostile.
+    const REMEMBERED = {
+      total: 9, overdue: 9,
+      names: { _1_1: 'Data Structures', _2_1: 'World History' },
+      links: { _11_1: 'https://online.iona.edu/ultra/redirect?contentId=_11_1', _12_1: 'https://evil.test/ultra/x' },
+    };
     const SILENT = params.has('silent') || params.has('loading');
     const STATUS = params.has('loading') ? 'loading' : 'complete';
-    const SITE = params.get('site') || (params.has('offscope') ? 'other' : 'static');
+    const SITE = params.get('site') || (params.has('offscope') || ELSEWHERE ? 'other' : 'static');
     const NO_ID = params.has('noid');
     // Which store installed it. The store writes update_url into the manifest;
     // an unpacked build has none.
@@ -60,6 +95,7 @@
       hosted: ['https://*.blackboard.com/*'],
       company: ['https://*.blackboard.com/*'],
     }[SITE] || [];
+    GRANTED.push('https://online.iona.edu/*');
 
     // The stub has to answer everything popup.js touches at load: the
     // manifest's content_scripts[0].matches, chrome.tabs.query both with and
@@ -75,6 +111,16 @@
         window.__storageSets = [];
         window.__reloads = [];
         window.__pings = [];
+        window.__session = { 'due:online.iona.edu': ${JSON.stringify(REMEMBERED)} };
+        window.__asked = [];
+        window.fetch = (url, options = {}) => {
+          window.__asked.push([String(url), options.credentials, Boolean(options.signal)]);
+          const kind = ${JSON.stringify(DUE)};
+          if (kind === 'slow') return new Promise(() => {});
+          if (kind === 'html') return Promise.resolve(new Response('<!DOCTYPE html><title>Sign in</title>', { status: 200 }));
+          const status = kind === 'signedout' ? 401 : kind === 'down' ? 503 : 200;
+          return Promise.resolve(new Response(${JSON.stringify(JSON.stringify(DUE_BODY)).replace(/</g, '\\u003c')}, { status, headers: { 'Content-Type': 'application/json' } }));
+        };
         window.chrome = {
           runtime: {
             getManifest: () => ({
@@ -90,7 +136,17 @@
             // assertion is that the link is unaffected by its absence.
             id: ${NO_ID ? 'undefined' : "'ogkjalalkednannikfgjhcnmgcepkeip'"},
           },
-          storage: { local: { get: (k, cb) => cb({}), set: (v) => window.__storageSets.push(v) } },
+          storage: {
+            local: {
+              get: (k, cb) => { const all = { lastSchool: ${JSON.stringify(LAST_SCHOOL)} }; const out = k in all ? { [k]: all[k] } : {}; return cb ? cb(out) : Promise.resolve(out); },
+              set: (v) => { window.__storageSets.push(v); return Promise.resolve(); },
+            },
+            session: {
+              get: (k) => Promise.resolve(k in window.__session ? { [k]: window.__session[k] } : {}),
+              set: (v) => { Object.assign(window.__session, v); return Promise.resolve(); },
+              remove: (k) => { delete window.__session[k]; return Promise.resolve(); },
+            },
+          },
           tabs: {
             query: (q, cb) => {
               const hit = !q.url || ${JSON.stringify(SITE)} === 'static';
@@ -230,6 +286,88 @@
       };
     };
 
+    // The due list, for whichever ?due= the page was opened with.
+    window.__checkDue = async function () {
+      const doc = await window.__ready;
+      const win = doc.defaultView;
+      await new Promise(r => setTimeout(r, 200));
+      const failures = [];
+      const check = (what, got, want) => {
+        if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const el = (id) => doc.getElementById(id);
+      const shown = (node) => Boolean(node) && node.getClientRects().length > 0;
+      const text = (id) => (shown(el(id)) ? el(id).textContent.trim() : null);
+      if (!el('dueCard')) return { failures: ['there is no due card'] };
+
+      if (DUE === 'noSchool' || DUE === 'revoked') {
+        check('card', shown(el('dueCard')), false);
+        check('requests', win.__asked, []);
+        return { failures };
+      }
+
+      const [asked = []] = win.__asked;
+      check('requests', win.__asked.length, 1);
+      check('asked', new URL(asked[0]).origin + new URL(asked[0]).pathname, 'https://online.iona.edu/learn/api/v1/calendars/todo/studentItems');
+      check('as the student, with a time limit', asked.slice(1), ['include', true]);
+      check('card', shown(el('dueCard')), true);
+      check('names the school', text('dueSchool'), 'online.iona.edu');
+      check('announced', el('dueNote').getAttribute('aria-live'), 'polite');
+
+      const rows = [...doc.querySelectorAll('#dueList li')].map((li) => ({
+        state: li.dataset.state,
+        title: li.querySelector('a').textContent,
+        course: (li.querySelector('.due-course') || {}).textContent ?? null,
+        when: li.querySelector('time').textContent,
+        href: li.querySelector('a').href,
+        newTab: li.querySelector('a').target === '_blank' && li.querySelector('a').rel.includes('noopener'),
+      }));
+      const record = win.__session['due:online.iona.edu'];
+
+      if (DUE === 'items' || DUE === 'otherTab') {
+        check('rows', rows.map((r) => [r.state, r.title, r.course]), [
+          ['overdue', 'Lab 4 write-up', 'Data Structures'],
+          ['today', '<img src=x onerror="window.__pwned = true">', 'World History'],
+          ['upcoming', 'Assignment 7: Web interface using AI tools and a very long title', 'Data Structures'],
+          ['upcoming', 'Exam 3', null],
+        ]);
+        check('when', rows.slice(0, 2).map((r) => r.when), ['Overdue', 'Today']);
+        check('links', rows.map((r) => r.href.replace('https://online.iona.edu', '')), [
+          '/ultra/redirect?contentId=_11_1', '/ultra/courses/_2_1/outline', '/ultra/courses/_1_1/outline', '/ultra/courses/_3_1/outline',
+        ]);
+        check('open in a new tab', rows.every((r) => r.newTab), true);
+        check('titles are text', [win.__pwned, doc.querySelector('#dueList img')], [undefined, null]);
+        check('note', text('dueNote'), '6 due, 1 overdue');
+        check('the rest', [text('dueMore'), el('dueMore').href], ['2 MORE ON YOUR COURSE LIST', 'https://online.iona.edu/ultra/course']);
+        // The toolbar count follows, and names and links are kept for next time.
+        check('remembered', record, { ...REMEMBERED, total: 6, overdue: 1 });
+      } else {
+        check('rows', rows, []);
+        const NOTE = {
+          none: 'Nothing due in the next 2 weeks',
+          signedout: 'Sign in to Blackboard to see what’s due.',
+          down: 'Couldn’t get your due dates from Blackboard.',
+          html: 'Couldn’t get your due dates from Blackboard.',
+          slow: 'Checking Blackboard…',
+        };
+        check('note', text('dueNote'), NOTE[DUE]);
+        check('a way there', text('dueMore'), { signedout: 'OPEN BLACKBOARD', down: 'OPEN YOUR COURSE LIST', html: 'OPEN YOUR COURSE LIST' }[DUE] ?? null);
+        // Signed out, what was known about the last student goes. A failure
+        // says nothing about who is signed in, so it changes nothing.
+        check('remembered', record ? record.total : null, { none: 0, signedout: null }[DUE] === undefined ? 9 : { none: 0, signedout: null }[DUE]);
+      }
+
+      for (const node of [...doc.querySelectorAll('#dueCard *')].filter((n) => shown(n) && [...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim()))) {
+        const style = win.getComputedStyle(node);
+        const ratio = __contrast(style.color, win.getComputedStyle(el('dueCard')).backgroundColor);
+        const label = `"${node.textContent.trim().slice(0, 24)}"`;
+        if (ratio < 4.5) failures.push(`${label} is ${ratio.toFixed(2)}:1`);
+        if (parseFloat(style.fontSize) < 11) failures.push(`${label} is ${style.fontSize}`);
+      }
+      check('sideways scroll', doc.documentElement.scrollWidth > win.innerWidth, false);
+      return { failures };
+    };
+
     // Flips the dark mode switch. Writing the preference is the whole of the
     // popup's job, and the stub has no runtime.sendMessage: a popup that also
     // announced the change would throw here and apply it twice in a real tab.
@@ -268,6 +406,10 @@
       if (wanted) {
         const detail = doc.getElementById('siteDetail').textContent;
         if (!/save/i.test(detail)) failures.push('does not warn about unsaved work: ' + detail);
+        // Chrome cuts a popup off at 600px and scrolls the rest, and until the
+        // tab is reloaded nothing else here works on it.
+        const bottom = Math.round(doc.getElementById('sitePanel').getBoundingClientRect().bottom);
+        if (bottom > 600) failures.push(`the offer ends ${bottom}px down, past the 600 Chrome shows`);
         if (doc.defaultView.__reloads.length) failures.push('reloaded without being asked');
         const { reloads } = await __clickSiteAction();
         if (JSON.stringify(reloads) !== '[1]') failures.push('reloads after the click: ' + JSON.stringify(reloads));

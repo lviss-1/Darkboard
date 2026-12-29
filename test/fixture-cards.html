@@ -111,8 +111,13 @@
           },
           onChanged: { addListener(fn) { changeListeners.push(fn); } },
         },
-        runtime: { onMessage: { addListener() {} } },
+        runtime: {
+          onMessage: { addListener() {} },
+          // What the worker hears, for the toolbar count and the popup.
+          sendMessage: (message) => { window.__messages.push(message); return Promise.resolve(); },
+        },
       };
+      window.__messages = [];
       window.__setPref = (key, value) => {
         const oldValue = prefs[key];
         prefs[key] = value;
@@ -317,6 +322,7 @@
     });
     window.__scriptReady = window.__cssReady
       .then(() => load('../src/content.js'))
+      .then(() => load('../src/due.js'))
       .then(() => {
         // Ultra points <base> at its CDN, so any relative href on the page
         // resolves there: the S3 "NoSuchKey" page in the report. The base goes
@@ -601,6 +607,39 @@
       const asked = requestsTo('users/me');
       for (let i = 0; i < 3; i++) await poke();
       if (requestsTo('users/me') !== asked) failures.push('asked who is signed in on every mutation');
+      return { failures };
+    };
+
+    // What the page tells the worker once it knows what is due: counts, and
+    // the names and links the popup cannot get from the to-do list itself.
+    window.__announced = async function () {
+      await __settle();
+      const failures = [];
+      const check = (what, got, want) => {
+        if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const due = () => __messages.filter((m) => m.type === 'DARKBOARD_DUE');
+      const [first] = due();
+      check('messages for one load', due().length, 1);
+      if (!first) return { failures };
+      // Every course counts, the one BetterCampus owns included.
+      check('counts', [first.total, first.overdue], [6, 1]);
+      check('names', [first.names._101_1, first.names._105_1, '' in first.names], ['External overall grade', 'Decorated by BetterCampus', false]);
+      check('links', first.links._201_1, __expectedLinks._101_1.map((path) => location.origin + path)[0]);
+      check('nothing else goes with it', Object.keys(first).sort(), ['links', 'names', 'overdue', 'total', 'type']);
+      check('no titles or dates', /Lab 4|Quiz 11|20\d\d-/.test(JSON.stringify(first)), false);
+
+      for (let i = 0; i < 3; i++) await poke();
+      check('messages after unrelated changes', due().length, 1);
+      window.__api.TODO.overdueItems = [];
+      __advance(11 * MINUTE);
+      await poke();
+      check('counts once something is handed in', due().slice(-1).map((m) => [m.total, m.overdue]), [[5, 0]]);
+      window.__api.down.add('studentItems');
+      __advance(11 * MINUTE);
+      await poke();
+      check('messages while Blackboard is unreachable', due().length, 2);
+      window.__api.down.clear();
       return { failures };
     };
 

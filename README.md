@@ -27,6 +27,8 @@ Every card on your course list gets a "Due" section with anything overdue and ev
 
 You can also show each course's overall grade on its card. It's off unless you turn on **Course grades** in the popup, and while it's off DarkBoard doesn't read your grades at all.
 
+The same list is in the popup, from any tab, and the toolbar button shows how much is due. The popup asks your Blackboard each time you open it, so nothing about your assignments is stored.
+
 It uses the same Blackboard endpoints Ultra's own pages call, with the session you're already signed in with, and caches the results in the tab for ten minutes. Nothing is sent anywhere else. It works with dark mode on or off.
 
 ## Other schools (beta)

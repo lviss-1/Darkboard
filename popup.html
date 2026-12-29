@@ -48,6 +48,7 @@
          needs. This is the theme's --text-link, at 6.00:1. */
       --c-accent-light: #c9748e;
       --c-on:        #4ade80;
+      --c-late:      #f87171;
       --c-off:       #3a3a42;
       --c-text:      #f0eee8;
       --c-muted:     #8a8490;
@@ -224,6 +225,73 @@
     }
 
     .card.active .status-text { color: var(--c-on); }
+
+    /* ── What is due ────────────────────────────────────────── */
+    #dueSchool { overflow-wrap: anywhere; }
+
+    .due-note {
+      margin-top: 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--c-text);
+    }
+
+    .due-list {
+      margin-top: 8px;
+      list-style: none;
+    }
+
+    .due-list[hidden],
+    .due-more[hidden],
+    #dueCard[hidden] { display: none; }
+
+    /* The title takes the room and is cut to one line; its date never is. */
+    .due-list li {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 1px 12px;
+      padding: 8px 0;
+      border-top: 1px solid var(--c-border);
+      font-size: 12px;
+    }
+
+    .due-list a {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-decoration: none;
+      color: var(--c-text);
+    }
+
+    .due-list a:hover { text-decoration: underline; }
+
+    .due-list time { color: var(--c-muted); }
+
+    .due-list li[data-state="overdue"] time { color: var(--c-late); }
+
+    .due-list li[data-state="today"] time { color: var(--c-text); }
+
+    .due-course {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 11px;
+      color: var(--c-muted);
+    }
+
+    .due-more {
+      display: block;
+      margin-top: 8px;
+      font-size: 11px;
+      letter-spacing: 0.05em;
+      color: var(--c-accent-light);
+    }
+
+    .due-list a:focus-visible,
+    .due-more:focus-visible {
+      outline: 2px solid var(--c-accent-light);
+      outline-offset: 2px;
+    }
 
     /* ── Scope info ─────────────────────────────────────────── */
     .scope-info {
@@ -435,6 +503,15 @@
     </div>
   </div>
 
+  <!-- Filled by popup-due.js, and only when there is a school to ask. -->
+  <section class="card card-secondary" id="dueCard" hidden>
+    <h2 class="toggle-title">DUE SOON</h2>
+    <p class="toggle-subtitle" id="dueSchool"></p>
+    <p class="due-note" id="dueNote" aria-live="polite"></p>
+    <ul class="due-list" id="dueList" hidden></ul>
+    <a class="due-more" id="dueMore" target="_blank" rel="noopener noreferrer" hidden></a>
+  </section>
+
   <!-- Opt-in, independent of dark mode: course-cards.js follows the stored
        value live, so flipping it changes open tabs without a reload. -->
   <div class="card card-secondary" id="gradesCard">
@@ -483,6 +560,7 @@
     <p class="footer-text">PORTFOLIO PROJECT · <a href="https://github.com/lviss-1/Darkboard" target="_blank" rel="noopener noreferrer">SOURCE CODE</a></p>
   </div>
 
+  <script src="src/due.js"></script>
   <script type="module" src="src/popup.js"></script>
 </body>
 </html>
